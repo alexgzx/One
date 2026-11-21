@@ -90,28 +90,36 @@ jobs:
 
           
 
-      - name: Ensure SQLite runtime is bundled (sql.js wasm + better-sqlite3 native)
+      - name: Verify bundled SQLite runtime (cross-platform sql.js)
         shell: bash
         run: |
-          set -e
-          # 1) sql.js：纯 JS + wasm，跨平台。必须把 dist/sql-wasm.wasm 也带上
-          echo "📦 强制安装 sql.js 到 cli/app/node_modules ..."
-          mkdir -p cli/app/node_modules
-          cd cli/app
-          # 用临时 package.json 避免污染 cli/app/package.json
-          if [ ! -f package.json ]; then
-            echo '{"name":"_bundled","private":true}' > package.json
+          set -euo pipefail
+          # sql.js 已由 build-cli.js 从根目录依赖复制到 standalone 运行包。
+          # 这里只做兜底复制和硬校验，严禁在 cli/app 执行 npm install：
+          # 该目录 package.json 含完整前端/开发依赖，会把数百个非运行包带入安装包。
+          SQLJS="cli/app/node_modules/sql.js"
+          if [ ! -f "$SQLJS/package.json" ]; then
+            echo "📦 sql.js missing from standalone bundle; copying only sql.js from root dependencies..."
+            if [ ! -d "node_modules/sql.js" ]; then
+              echo "❌ Root node_modules/sql.js is missing; cannot create self-contained bundle"
+              exit 1
+            fi
+            mkdir -p cli/app/node_modules
+            rm -rf "$SQLJS"
+            cp -R node_modules/sql.js "$SQLJS"
           fi
-          npm install sql.js@latest --no-audit --no-fund --no-save --prefer-online
-          cd ../..
-          # 验证 wasm 存在
-          WASM="cli/app/node_modules/sql.js/dist/sql-wasm.wasm"
-          if [ ! -f "$WASM" ]; then
-            echo "❌ $WASM missing after install"
-            ls -la cli/app/node_modules/sql.js/dist/ || true
-            exit 1
-          fi
-          echo "✅ $WASM ($(stat -c%s "$WASM" 2>/dev/null || stat -f%z "$WASM") bytes)"
+
+          # sql.js 是纯 JS + WASM，Windows x64 与 macOS arm64 共用；两个文件都必须存在且非空。
+          SQLJS_ENTRY="$SQLJS/dist/sql-wasm.js"
+          WASM="$SQLJS/dist/sql-wasm.wasm"
+          for file in "$SQLJS_ENTRY" "$WASM"; do
+            if [ ! -s "$file" ]; then
+              echo "❌ Required SQLite runtime file missing or empty: $file"
+              ls -la "$SQLJS/dist/" || true
+              exit 1
+            fi
+            echo "✅ $file ($(stat -c%s "$file" 2>/dev/null || stat -f%z "$file") bytes)"
+          done
 
       - name: Prune build artifacts
         shell: bash
