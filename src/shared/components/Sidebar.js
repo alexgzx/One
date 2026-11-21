@@ -149,22 +149,18 @@ function NavItem({ href, icon, label, active, onClose, indent = false, collapsed
         onClick={onClose}
         title={label}
         className={cn(
-          "relative flex items-center justify-center mx-auto size-9 rounded-lg transition-all duration-250 ease-out overflow-hidden",
+          "relative flex items-center justify-center mx-auto size-9 rounded-lg transition-colors duration-150",
           active
-            ? "bg-gradient-to-br from-brand-50 dark:from-brand-500/15 to-brand-100/50 dark:to-brand-500/5 text-brand-600 dark:text-brand-400"
-            : "text-zinc-400 dark:text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 hover:text-zinc-700 dark:hover:text-zinc-200"
+            ? "bg-brand-500/10 text-brand-500"
+            : "text-zinc-500 dark:text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800/60 hover:text-zinc-900 dark:hover:text-zinc-100"
         )}
       >
         {active && (
-          <div className="absolute inset-0 bg-gradient-to-r from-brand-500/5 to-transparent animate-pulse" />
+          <div className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 bg-brand-500 rounded-r-full" />
         )}
         <IconComponent 
           size={CONFIG.iconSize} 
           strokeWidth={CONFIG.iconStrokeWidth}
-          className={cn(
-            "relative z-10 transition-transform duration-250",
-            active && "scale-110"
-          )}
         />
       </Link>
     );
@@ -175,40 +171,32 @@ function NavItem({ href, icon, label, active, onClose, indent = false, collapsed
       href={href}
       onClick={onClose}
       className={cn(
-        "relative flex items-center gap-2.5 transition-all duration-200 ease-out overflow-hidden",
+        "relative flex items-center gap-2.5 transition-colors duration-150",
         indent ? "pl-9 pr-3 py-1" : CONFIG.itemPadding,
         CONFIG.itemRadius,
         active
-          ? "bg-gradient-to-r from-brand-50 dark:from-brand-500/10 to-brand-50/50 dark:to-transparent text-brand-700 dark:text-brand-300 font-medium"
-          : "text-zinc-500 dark:text-zinc-400 font-normal hover:bg-zinc-50 dark:hover:bg-zinc-800/40 hover:text-zinc-700 dark:hover:text-zinc-200"
+          ? "bg-zinc-100 dark:bg-zinc-800/60 text-brand-500 font-medium"
+          : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/40 hover:text-zinc-900 dark:hover:text-zinc-100"
       )}
     >
       {active && (
         <div 
-          className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 bg-gradient-to-b from-brand-400 to-brand-600 rounded-r-full"
-          style={{
-            boxShadow: "0 0 8px rgba(229, 106, 74, 0.4)"
-          }}
+          className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 bg-brand-500 rounded-r-full"
         />
       )}
       <IconComponent
         size={indent ? 14 : CONFIG.iconSize}
         strokeWidth={CONFIG.iconStrokeWidth}
         className={cn(
-          "relative z-10 flex-shrink-0 transition-all duration-250",
+          "relative z-10 flex-shrink-0",
           active 
-            ? "text-brand-600 dark:text-brand-400 scale-105" 
-            : "text-zinc-400 dark:text-zinc-500 group-hover:scale-105"
+            ? "text-brand-500" 
+            : "text-zinc-400 dark:text-zinc-500"
         )}
       />
-      <span className={cn(CONFIG.fontSize, "relative z-10 transition-all duration-200")}>
+      <span className={cn(CONFIG.fontSize, "relative z-10")}>
         {label}
       </span>
-      {active && (
-        <div className="absolute inset-0 opacity-0 transition-opacity duration-300 pointer-events-none">
-          <div className="absolute top-0 right-0 w-20 h-20 bg-brand-500/5 rounded-full blur-xl" />
-        </div>
-      )}
     </Link>
   );
 }

@@ -13,6 +13,7 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { getExecutor } from "../executors/index.js";
+import { getProviderBaseUrlOverride } from "../services/providerBaseUrls.js";
 import { buildRequestDetail, extractRequestConfig } from "./chatCore/requestDetail.js";
 import { handleForcedSSEToJson } from "./chatCore/sseToJsonHandler.js";
 import { handleNonStreamingResponse } from "./chatCore/nonStreamingHandler.js";
@@ -156,6 +157,19 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   const executor = getExecutor(provider);
+
+  // Provider-level API URL saved from the settings page overrides the registry default.
+  const baseUrlOverride = await getProviderBaseUrlOverride(provider);
+  if (baseUrlOverride) {
+    credentials = {
+      ...(credentials || {}),
+      providerSpecificData: {
+        ...(credentials?.providerSpecificData || {}),
+        __baseUrlOverride: baseUrlOverride,
+      },
+    };
+  }
+
   trackPendingRequest(model, provider, connectionId, true);
   appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
 

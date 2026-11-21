@@ -1,20 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import {
-  Card,
-  CardSkeleton,
-  Badge,
-  Button,
-  Toggle,
-} from "@/shared/components";
+import { Card, CardSkeleton, Badge, Button, Toggle } from "@/shared/components";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { APIKEY_PROVIDERS } from "@/shared/constants/config";
 import {
   FREE_PROVIDERS,
   FREE_TIER_PROVIDERS,
-  WEB_COOKIE_PROVIDERS,
   OPENAI_COMPATIBLE_PREFIX,
   ANTHROPIC_COMPATIBLE_PREFIX,
 } from "@/shared/constants/providers";
@@ -22,305 +15,205 @@ import Link from "next/link";
 import { getErrorCode, getRelativeTime } from "@/shared/utils";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
-import ModelAvailabilityBadge from "./components/ModelAvailabilityBadge";
-import AddCompatibleModal from "./components/AddCompatibleModal";
-import {
-  DndContext,
-  DragOverlay,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  rectSortingStrategy,
-  useSortable,
-} from "@dnd-kit/sortable";
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, useSortable, rectSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import AddCompatibleModal from "./components/AddCompatibleModal";
+
+// ── API Key 白名单（仅国内厂商 + 本地 Ollama）─────────────────────────────
+// 其他国外厂商（OpenAI, Anthropic, Groq, Mistral, Perplexity 等）均已移除
+const APIKEY_ALLOWLIST = new Set([
+  // 本地 / 基础设施
+  "ollama-local",
+  "siliconflow",
+  // 国内大厂
+  "alicode",
+  "alicode-intl",
+  "amd",
+  "baidu",
+  "deepseek",
+  "glm",
+  "glm-cn",
+  "hunyuan",
+  "kimi",
+  "minimax",
+  "minimax-cn",
+  "sensenova",
+  "stepfun",
+  "volcengine-ark",
+  "xiaomi-mimo",
+  "xiaomi-tokenplan",
+  "xunfei",
+]);
 
 function getStatusDisplay(connected, error, errorCode) {
   const parts = [];
   if (connected > 0) {
-    parts.push(
-      <Badge key="connected" variant="success" size="sm" dot>
-        {connected} 已连接
-      </Badge>,
-    );
+    parts.push(<Badge key="connected" variant="success" size="sm" dot>{connected} 已连接</Badge>);
   }
   if (error > 0) {
-    const errText = errorCode
-      ? `${error} 错误 (${errorCode})`
-      : `${error} 错误`;
-    parts.push(
-      <Badge key="error" variant="error" size="sm" dot>
-        {errText}
-      </Badge>,
-    );
+    const errText = errorCode ? `${error} 错误 (${errorCode})` : `${error} 错误`;
+    parts.push(<Badge key="error" variant="error" size="sm" dot>{errText}</Badge>);
   }
-  if (parts.length === 0) {
-    return <span className="text-text-muted">无连接</span>;
-  }
+  if (parts.length === 0) return <span className="text-text-muted">无连接</span>;
   return parts;
 }
 
 function getConnectionErrorTag(connection) {
   if (!connection) return null;
-
   const explicitType = connection.lastErrorType;
   if (explicitType === "runtime_error") return "RUNTIME";
-  if (
-    explicitType === "upstream_auth_error" ||
-    explicitType === "auth_missing" ||
-    explicitType === "token_refresh_failed" ||
-    explicitType === "token_expired"
-  )
-    return "AUTH";
+  if (["upstream_auth_error", "auth_missing", "token_refresh_failed", "token_expired"].includes(explicitType)) return "AUTH";
   if (explicitType === "upstream_rate_limited") return "429";
   if (explicitType === "upstream_unavailable") return "5XX";
   if (explicitType === "network_error") return "NET";
-
   const numericCode = Number(connection.errorCode);
-  if (Number.isFinite(numericCode) && numericCode >= 400)
-    return String(numericCode);
-
+  if (Number.isFinite(numericCode) && numericCode >= 400) return String(numericCode);
   const fromMessage = getErrorCode(connection.lastError);
   if (fromMessage === "401" || fromMessage === "403") return "AUTH";
   if (fromMessage && fromMessage !== "ERR") return fromMessage;
-
-  const msg = (connection.lastError || "").toLowerCase();
-  if (
-    msg.includes("runtime") ||
-    msg.includes("not runnable") ||
-    msg.includes("not installed")
-  )
-    return "RUNTIME";
-  if (
-    msg.includes("invalid api key") ||
-    msg.includes("token invalid") ||
-    msg.includes("revoked") ||
-    msg.includes("unauthorized")
-  )
-    return "AUTH";
-
   return "ERR";
 }
-
-const APIKEY_INITIAL_VISIBLE = 20;
 
 export default function ProvidersPage() {
   const [connections, setConnections] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showAllApikey, setShowAllApikey] = useState(false);
   const [showAddCompatibleModal, setShowAddCompatibleModal] = useState(false);
-  const [showAddAnthropicCompatibleModal, setShowAddAnthropicCompatibleModal] =
-    useState(false);
-  const [testingMode, setTestingMode] = useState(null);
+  const [showAddAnthropicCompatibleModal, setShowAddAnthropicCompatibleModal] = useState(false);
   const [testResults, setTestResults] = useState(null);
-  const [activeId, setActiveId] = useState(null);
-  const [draggingItem, setDraggingItem] = useState(null);
   const notify = useNotificationStore();
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
   const unregisterSearch = useHeaderSearchStore((s) => s.unregister);
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 8,
-      },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  );
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
   useEffect(() => {
     registerSearch("搜索提供商...");
     return () => unregisterSearch();
   }, [registerSearch, unregisterSearch]);
 
-  const matchSearch = (name) =>
-    !searchQuery.trim() ||
-    name.toLowerCase().includes(searchQuery.trim().toLowerCase());
-
-  const handleDragStart = (event) => {
-    const { active } = event;
-    setActiveId(active.id);
-  };
-
-  const handleDragEnd = (event) => {
-    const { active, over } = event;
-    setActiveId(null);
-    setDraggingItem(null);
-
-    if (over && active.id !== over.id) {
-    }
-  };
+  const matchSearch = (name) => !searchQuery.trim() || name.toLowerCase().includes(searchQuery.trim().toLowerCase());
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [connectionsRes, nodesRes] = await Promise.all([
-          fetch("/api/providers"),
-          fetch("/api/provider-nodes"),
-        ]);
-        const connectionsData = await connectionsRes.json();
-        const nodesData = await nodesRes.json();
-        if (connectionsRes.ok)
-          setConnections(connectionsData.connections || []);
-        if (nodesRes.ok) setProviderNodes(nodesData.nodes || []);
-      } catch (error) {
-        console.log("Error fetching data:", error);
-      } finally {
-        setLoading(false);
-      }
+        const [cr, nr] = await Promise.all([fetch("/api/providers"), fetch("/api/provider-nodes")]);
+        if (cr.ok) { const d = await cr.json(); setConnections(d.connections || []); }
+        if (nr.ok) { const d = await nr.json(); setProviderNodes(d.nodes || []); }
+      } catch (e) { console.log("Error fetching data:", e); }
+      finally { setLoading(false); }
     };
     fetchData();
   }, []);
 
   const getProviderStats = (providerId, authType) => {
     const authTypes = Array.isArray(authType) ? authType : [authType];
-    const providerConnections = connections.filter(
-      (c) => c.provider === providerId && authTypes.includes(c.authType),
-    );
-
+    const providerConnections = connections.filter((c) => c.provider === providerId && authTypes.includes(c.authType));
     const getEffectiveStatus = (conn) => {
-      const isCooldown = Object.entries(conn).some(
-        ([k, v]) =>
-          k.startsWith("modelLock_") && v && new Date(v).getTime() > Date.now(),
-      );
-      return conn.testStatus === "unavailable" && !isCooldown
-        ? "active"
-        : conn.testStatus;
+      const isCooldown = Object.entries(conn).some(([k, v]) => k.startsWith("modelLock_") && v && new Date(v).getTime() > Date.now());
+      return conn.testStatus === "unavailable" && !isCooldown ? "active" : conn.testStatus;
     };
-
     const connected = providerConnections.filter((c) => {
-      const status = getEffectiveStatus(c);
-      return status === "active" || status === "success";
+      const s = getEffectiveStatus(c);
+      return s === "active" || s === "success";
     }).length;
-
     const errorConns = providerConnections.filter((c) => {
-      const status = getEffectiveStatus(c);
-      return (
-        status === "error" || status === "expired" || status === "unavailable"
-      );
+      const s = getEffectiveStatus(c);
+      return s === "error" || s === "expired" || s === "unavailable";
     });
-
     const error = errorConns.length;
-    const total = providerConnections.length;
-    const all已禁用 =
-      total > 0 && providerConnections.every((c) => c.isActive === false);
-
-    const latestError = errorConns.sort(
-      (a, b) => new Date(b.lastErrorAt || 0) - new Date(a.lastErrorAt || 0),
-    )[0];
+    const allDisabled = providerConnections.length > 0 && providerConnections.every((c) => c.isActive === false);
+    const latestError = errorConns.sort((a, b) => new Date(b.lastErrorAt || 0) - new Date(a.lastErrorAt || 0))[0];
     const errorCode = latestError ? getConnectionErrorTag(latestError) : null;
-    const errorTime = latestError?.lastErrorAt
-      ? getRelativeTime(latestError.lastErrorAt)
-      : null;
-
-    return { connected, error, total, errorCode, errorTime, all已禁用 };
+    const errorTime = latestError?.lastErrorAt ? getRelativeTime(latestError.lastErrorAt) : null;
+    return { connected, error, total: providerConnections.length, errorCode, errorTime, allDisabled };
   };
 
-  // Toggle all connections for a provider on/off. authType may be a single
-  // string or an array (kiro counts oauth + api_key/apikey together).
   const handleToggleProvider = async (providerId, authType, newActive) => {
     const authTypes = Array.isArray(authType) ? authType : [authType];
-    const matches = (c) =>
-      c.provider === providerId && authTypes.includes(c.authType);
+    const matches = (c) => c.provider === providerId && authTypes.includes(c.authType);
     const providerConns = connections.filter(matches);
-    setConnections((prev) =>
-      prev.map((c) => (matches(c) ? { ...c, isActive: newActive } : c)),
-    );
-    await Promise.allSettled(
-      providerConns.map((c) =>
-        fetch(`/api/providers/${c.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ isActive: newActive }),
-        }),
-      ),
-    );
-  };
-
-  const handleBatchTest = async (mode, providerId = null) => {
-    if (testingMode) return;
-    setTestingMode(mode === "provider" ? providerId : mode);
-    setTestResults(null);
-    try {
-      const res = await fetch("/api/providers/test-batch", {
-        method: "POST",
+    setConnections((prev) => prev.map((c) => (matches(c) ? { ...c, isActive: newActive } : c)));
+    await Promise.allSettled(providerConns.map((c) =>
+      fetch(`/api/providers/${c.id}`, {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, providerId }),
-      });
-      const data = await res.json();
-      setTestResults(data);
-      if (data.summary) {
-        const { passed, failed, total } = data.summary;
-        if (failed === 0) notify.success(`All ${total} tests passed`);
-        else notify.warning(`${passed}/${total} passed, ${failed} failed`);
-      }
-    } catch (error) {
-      setTestResults({ error: "Test request failed" });
-      notify.error("Provider test failed");
-    } finally {
-      setTestingMode(null);
-    }
+        body: JSON.stringify({ isActive: newActive }),
+      }),
+    ));
   };
 
-  const compatibleProviders = providerNodes
-    .filter((node) => node.type === "openai-compatible")
-    .map((node) => ({
-      id: node.id,
-      name: node.name || "OpenAI Compatible",
-      color: "#10A37F",
-      textIcon: "OC",
-      apiType: node.apiType,
-    }))
-    .filter((p) => matchSearch(p.name))
-    .sort((a, b) => {
-      const ca = getProviderStats(a.id, "apikey").connected > 0 ? 0 : 1;
-      const cb = getProviderStats(b.id, "apikey").connected > 0 ? 0 : 1;
-      if (ca !== cb) return ca - cb;
-      return (a.name || "").localeCompare(b.name || "");
+  // ── 收集所有卡片（统一扁平列表）─────────────────────────────────────────
+  const cards = [];
+
+  // 1. 自定义兼容端点 (OpenAI / Anthropic)
+  providerNodes
+    .filter((node) => ["openai-compatible", "anthropic-compatible"].includes(node.type))
+    .forEach((node) => {
+      if (!matchSearch(node.name || node.id)) return;
+      cards.push({
+        key: node.id,
+        providerId: node.id,
+        name: node.name || (node.type === "anthropic-compatible" ? "Anthropic Compatible" : "OpenAI Compatible"),
+        color: node.type === "anthropic-compatible" ? "#D97757" : "#10A37F",
+        textIcon: node.type === "anthropic-compatible" ? "AC" : "OC",
+        source: "compatible",
+        stats: getProviderStats(node.id, "apikey"),
+        iconPath: node.type === "anthropic-compatible" ? "/providers/anthropic-m.png" : (node.apiType === "responses" ? "/providers/oai-r.png" : "/providers/oai-cc.png"),
+        isAnthropicCompatible: node.type === "anthropic-compatible",
+        apiType: node.apiType,
+      });
     });
 
-  const anthropicCompatibleProviders = providerNodes
-    .filter((node) => node.type === "anthropic-compatible")
-    .map((node) => ({
-      id: node.id,
-      name: node.name || "Anthropic Compatible",
-      color: "#D97757",
-      textIcon: "AC",
-    }))
-    .filter((p) => matchSearch(p.name))
-    .sort((a, b) => {
-      const ca = getProviderStats(a.id, "apikey").connected > 0 ? 0 : 1;
-      const cb = getProviderStats(b.id, "apikey").connected > 0 ? 0 : 1;
-      if (ca !== cb) return ca - cb;
-      return (a.name || "").localeCompare(b.name || "");
+  // 2. 免费提供商 (noAuth, 开箱即用)
+  Object.entries(FREE_PROVIDERS).forEach(([id, info]) => {
+    if (info.hidden) return;
+    if (!matchSearch(info.name)) return;
+    cards.push({
+      key: id,
+      providerId: id,
+      ...info,
+      source: "free",
+      authTypes: id === "kiro" ? ["oauth", "apikey", "api_key"] : "oauth",
+      stats: getProviderStats(id, id === "kiro" ? ["oauth", "apikey", "api_key"] : "oauth"),
     });
+  });
 
-  const allFreeProviders = [
-    ...Object.entries(FREE_PROVIDERS).filter(([, info]) => !info.hidden && matchSearch(info.name)).map(([k, v]) => ({ ...v, id: k, originalType: "free" })),
-    ...Object.entries(FREE_TIER_PROVIDERS).filter(
-      ([, info]) =>
-        !info.hidden &&
-        matchSearch(info.name) &&
-        (info.serviceKinds ?? ["llm"]).includes("llm"),
-    ).map(([k, v]) => ({ ...v, id: k, originalType: "freeTier" })),
-  ];
+  // 3. Free Tier (需要 OAuth 但自带免费额度)
+  Object.entries(FREE_TIER_PROVIDERS).forEach(([id, info]) => {
+    if (info.hidden) return;
+    if (!matchSearch(info.name)) return;
+    if (!(info.serviceKinds ?? ["llm"]).includes("llm")) return;
+    cards.push({
+      key: id,
+      providerId: id,
+      ...info,
+      source: "freeTier",
+      stats: getProviderStats(id, "apikey"),
+    });
+  });
 
-  const sortedFreeProviders = [...allFreeProviders].sort((a, b) => {
-    const sa = getProviderStats(a.id, a.originalType === "free" ? "apikey" : "apikey");
-    const sb = getProviderStats(b.id, b.originalType === "free" ? "apikey" : "apikey");
-    const isReadyA = sa.connected > 0 || a.noAuth;
-    const isReadyB = sb.connected > 0 || b.noAuth;
+  // 4. API Key 提供商（仅白名单）
+  Object.entries(APIKEY_PROVIDERS).forEach(([id, info]) => {
+    if (!APIKEY_ALLOWLIST.has(id)) return;
+    if (info.hidden) return;
+    if (!matchSearch(info.name)) return;
+    if (!(info.serviceKinds ?? ["llm"]).includes("llm")) return;
+    cards.push({
+      key: id,
+      providerId: id,
+      ...info,
+      source: "apikey",
+      stats: getProviderStats(id, "apikey"),
+    });
+  });
+
+  // 排序：连接中的优先 → noAuth 就绪优先 → priority → 名称
+  cards.sort((a, b) => {
+    const isReadyA = a.stats.connected > 0 || a.noAuth;
+    const isReadyB = b.stats.connected > 0 || b.noAuth;
     if (isReadyA !== isReadyB) return isReadyA ? -1 : 1;
     const pa = a.priority ?? 999;
     const pb = b.priority ?? 999;
@@ -328,226 +221,74 @@ export default function ProvidersPage() {
     return (a.name || "").localeCompare(b.name || "");
   });
 
-  const freeEntries = sortedFreeProviders.filter(p => p.originalType === "free").map(p => [p.id, p]);
-  const freeTierEntries = sortedFreeProviders.filter(p => p.originalType === "freeTier").map(p => [p.id, p]);
-  // API Key: connected providers first, then alphabetical by name
-  const apikeyEntries = Object.entries(APIKEY_PROVIDERS)
-    .filter(
-      ([, info]) =>
-        !info.hidden &&
-        (info.serviceKinds ?? ["llm"]).includes("llm") &&
-        matchSearch(info.name),
-    )
-    .sort(([ka, a], [kb, b]) => {
-      const ca = getProviderStats(ka, "apikey").connected > 0 ? 0 : 1;
-      const cb = getProviderStats(kb, "apikey").connected > 0 ? 0 : 1;
-      if (ca !== cb) return ca - cb;
-      const pa = a.priority ?? 999;
-      const pb = b.priority ?? 999;
-      if (pa !== pb) return pa - pb;
-      return (a.name || "").localeCompare(b.name || "");
-    });
-  const isApikeySearching = !!searchQuery.trim();
-  const visibleApikeyEntries =
-    isApikeySearching || showAllApikey
-      ? apikeyEntries
-      : apikeyEntries.slice(0, APIKEY_INITIAL_VISIBLE);
-  const hiddenApikeyCount = apikeyEntries.length - APIKEY_INITIAL_VISIBLE;
+  // 兼容端点单独放最前（排序优先）
+  const sortOrder = (c) => {
+    if (c.source === "compatible") return 0;
+    if (c.source === "free") return 1;
+    if (c.source === "freeTier") return 2;
+    return 3;
+  };
+  cards.sort((a, b) => sortOrder(a) - sortOrder(b));
 
   if (loading) {
     return (
-      <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-6">
         <CardSkeleton />
         <CardSkeleton />
       </div>
     );
   }
 
-  const hasAnyResult =
-    freeEntries.length > 0 ||
-    freeTierEntries.length > 0 ||
-    apikeyEntries.length > 0 ||
-    compatibleProviders.length > 0 ||
-    anthropicCompatibleProviders.length > 0;
-
   return (
     <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-      {!hasAnyResult && (
-        <div className="text-center py-8 border border-dashed border-border rounded-xl">
-          <span className="material-symbols-outlined text-[32px] text-text-muted mb-2">
-            search_off
+      {/* 操作栏 */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+            <span className="material-symbols-outlined text-brand-500 text-[20px]">hub</span>
+            提供商
+          </h2>
+          <span className="text-[11px] text-text-muted px-1.5 py-0.5 rounded bg-surface-2">
+            {cards.length} 个
           </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" icon="add" variant="ghost" onClick={() => setShowAddCompatibleModal(true)}>
+            添加 OpenAI 兼容
+          </Button>
+          <Button size="sm" icon="add" onClick={() => setShowAddAnthropicCompatibleModal(true)}>
+            添加 Anthropic 兼容
+          </Button>
+        </div>
+      </div>
+
+      {/* 统一网格 */}
+      {cards.length === 0 ? (
+        <div className="text-center py-8 border border-dashed border-border rounded-xl">
+          <span className="material-symbols-outlined text-[32px] text-text-muted mb-2">search_off</span>
           <p className="text-text-muted text-sm">没有匹配的提供商</p>
         </div>
-      )}
-
-      {/* Custom Providers (OpenAI/Anthropic Compatible) — dynamic */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            自定义提供商（OpenAI / Anthropic 兼容）{" "}
-          </h2>
-          <div className="grid grid-cols-1 gap-2 sm:flex sm:w-auto">
-            <Button
-              size="sm"
-              icon="add"
-              onClick={() => setShowAddAnthropicCompatibleModal(true)}
-              className="w-full sm:w-auto"
-            >
-              添加 Anthropic 兼容
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="add"
-              onClick={() => setShowAddCompatibleModal(true)}
-              className="w-full !bg-white !text-black hover:!bg-gray-100 sm:w-auto"
-            >
-              添加 OpenAI 兼容
-            </Button>
-          </div>
-        </div>
-        {compatibleProviders.length === 0 &&
-        anthropicCompatibleProviders.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 py-2 border border-dashed border-border rounded-xl text-text-muted text-sm">
-            <span className="material-symbols-outlined text-[18px]">extension</span>
-            <span>暂无自定义提供商 — 使用上方按钮添加 OpenAI / Anthropic 兼容端点</span>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-            {[...compatibleProviders, ...anthropicCompatibleProviders].map(
-              (info) => (
-                <ApiKeyProviderCard
-                  key={info.id}
-                  providerId={info.id}
-                  provider={info}
-                  stats={getProviderStats(info.id, "apikey")}
-                  authType="compatible"
-                  onToggle={(active) =>
-                    handleToggleProvider(info.id, "apikey", active)
-                  }
-                />
-              ),
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Free Tier Providers */}
-      {(freeEntries.length > 0 || freeTierEntries.length > 0) && (
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            免费提供商
-          </h2>
-
-        </div>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext items={[...freeEntries.map(([k]) => k), ...freeTierEntries.map(([k]) => k)]} strategy={rectSortingStrategy}>
+      ) : (
+        <DndContext sensors={sensors} collisionDetection={closestCenter}>
+          <SortableContext items={cards.map((c) => c.key)} strategy={rectSortingStrategy}>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-              {freeEntries.map(([key, info]) => {
-                // Kiro accepts both OAuth and api-key connections; count/toggle both
-                // so the card total matches the provider detail page (#kiro-apikey).
-                // Kiro's headless api-key flow persists authType "api_key" (underscore),
-                // while generic apikey providers use "apikey" — include both spellings.
-                const freeAuthTypes =
-                  key === "kiro" ? ["oauth", "apikey", "api_key"] : "oauth";
-                return (
-                  <SortableProviderCard
-                    key={key}
-                    providerId={key}
-                    provider={info}
-                    stats={getProviderStats(key, freeAuthTypes)}
-                    authType="free"
-                    onToggle={(active) =>
-                      handleToggleProvider(key, freeAuthTypes, active)
-                    }
-                  />
-                );
-              })}
-              {freeTierEntries.map(([key, info]) => (
-                <ApiKeyProviderCard
-                  key={key}
-                  providerId={key}
-                  provider={info}
-                  stats={getProviderStats(key, "apikey")}
-                  authType="apikey"
-                  onToggle={(active) => handleToggleProvider(key, "apikey", active)}
+              {cards.map((c) => (
+                <ProviderCard
+                  key={c.key}
+                  providerId={c.providerId}
+                  provider={c}
+                  stats={c.stats}
+                  source={c.source}
+                  onToggle={(active) => {
+                    const at = c.source === "free" ? (c.authTypes || "oauth") : "apikey";
+                    handleToggleProvider(c.providerId, at, active);
+                  }}
                 />
               ))}
             </div>
           </SortableContext>
         </DndContext>
-      </div>
       )}
-
-      {/* API Key Providers — fixed list */}
-      {apikeyEntries.length > 0 && (
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            API Key 提供商{" "}
-          </h2>
-
-        </div>
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-        >
-          <SortableContext items={visibleApikeyEntries.map(([k]) => k)} strategy={rectSortingStrategy}>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleApikeyEntries.map(([key, info]) => (
-                <ApiKeyProviderCard
-                  key={key}
-                  providerId={key}
-                  provider={info}
-                  stats={getProviderStats(key, "apikey")}
-                  authType="apikey"
-                  onToggle={(active) => handleToggleProvider(key, "apikey", active)}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
-        {!isApikeySearching && !showAllApikey && hiddenApikeyCount > 0 && (
-          <button
-            onClick={() => setShowAllApikey(true)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2.5 text-sm font-medium text-primary transition-colors hover:border-primary hover:bg-primary/5"
-          >
-            <span className="material-symbols-outlined text-[16px]">expand_more</span>
-            显示全部 {apikeyEntries.length} 个提供商
-          </button>
-        )}
-      </div>
-      )}
-
-      {/* Web Cookie Providers — use browser subscription cookie instead of API key */}
-      {/* <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold flex items-center gap-2">
-            Web Cookie Providers{" "}
-          </h2>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {Object.entries(WEB_COOKIE_PROVIDERS).map(([key, info]) => (
-            <ApiKeyProviderCard
-              key={key}
-              providerId={key}
-              provider={info}
-              stats={getProviderStats(key, "apikey")}
-              authType="apikey"
-              onToggle={(active) => handleToggleProvider(key, "apikey", active)}
-            />
-          ))}
-        </div>
-      </div> */}
 
       {showAddCompatibleModal && (
         <AddCompatibleModal
@@ -572,29 +313,18 @@ export default function ProvidersPage() {
         />
       )}
 
-      {/* Test Results Modal */}
       {testResults && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[6vh] sm:pt-[10vh]"
-          onClick={() => setTestResults(null)}
-        >
+        <div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[6vh]" onClick={() => setTestResults(null)}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-          <div
-            className="relative bg-surface border border-border rounded-xl w-full max-w-[600px] max-h-[86vh] sm:max-h-[80vh] overflow-y-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="relative bg-surface border border-border rounded-xl w-full max-w-[600px] max-h-[86vh] overflow-y-auto shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-3 border-b border-border bg-surface/95 backdrop-blur-sm rounded-t-xl">
               <h3 className="font-semibold">测试结果</h3>
-              <button
-                onClick={() => setTestResults(null)}
-                className="p-1 rounded-lg hover:bg-bg text-text-muted hover:text-text-main transition-colors"
-                aria-label="Close test results"
-              >
+              <button onClick={() => setTestResults(null)} className="p-1 rounded-lg hover:bg-bg text-text-muted hover:text-text-main transition-colors">
                 <span className="material-symbols-outlined text-lg">close</span>
               </button>
             </div>
             <div className="p-5">
-              <ProviderTestResultsView results={testResults} />
+              <pre className="text-xs text-text-muted whitespace-pre-wrap">{JSON.stringify(testResults, null, 2)}</pre>
             </div>
           </div>
         </div>
@@ -603,430 +333,128 @@ export default function ProvidersPage() {
   );
 }
 
-function SortableProviderCard({ providerId, provider, stats, authType, onToggle }) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: providerId });
-
+function ProviderCard({ providerId, provider, stats, source, onToggle }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: providerId });
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
     zIndex: isDragging ? 1000 : "auto",
   };
-
-  const { connected, error, errorCode, errorTime, all已禁用 } = stats;
+  const { connected, error, errorCode, errorTime, allDisabled } = stats;
   const isNoAuth = !!provider.noAuth;
   const isReady = connected > 0 || isNoAuth;
 
-  const handleDragClick = (e) => {
-    e.stopPropagation();
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="group min-w-0"
-    >
-      <Link href={`/dashboard/providers/${providerId}`} className="block">
-        <Card
-          padding="xs"
-          className={`h-full transition-all duration-300 ease-out ${all已禁用 ? "opacity-50" : "hover:scale-[1.02]"} ${isDragging ? "shadow-2xl" : ""}`}
-        >
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="relative size-8 shrink-0 rounded-xl flex items-center justify-center transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg"
-              style={{
-                backgroundColor: `${provider.color?.length > 7 ? provider.color : provider.color + "15"}`,
-                boxShadow: isReady ? `0 0 12px ${provider.color}30` : "none"
-              }}
-            >
-              {isReady && (
-                <div 
-                  className="absolute -top-1 -right-1 size-3 rounded-full bg-green-500 border-2 border-white dark:border-zinc-800 shadow-sm"
-                  style={{ boxShadow: "0 0 8px rgba(34, 197, 94, 0.5)" }}
-                />
-              )}
-              <ProviderIcon
-                src={`/providers/${provider.id}.png`}
-                alt={provider.name}
-                size={30}
-                className="object-contain rounded-lg max-w-[32px] max-h-[32px]"
-                fallbackText={
-                  provider.textIcon || provider.id.slice(0, 2).toUpperCase()
-                }
-                fallbackColor={provider.color}
-              />
-            </div>
-            <div className="min-w-0">
-              <h3 className="truncate font-semibold transition-colors duration-200 group-hover:text-primary">
-                {provider.name}
-              </h3>
-              <div className="flex min-w-0 items-center gap-1.5 text-xs flex-wrap">
-                {all已禁用 ? (
-                  <Badge variant="default" size="sm">
-                    <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[12px]">
-                        pause_circle
-                      </span>
-                      已禁用
-                    </span>
-                  </Badge>
-                ) : isNoAuth ? (
-                  <Badge variant="success" size="sm" dot className="animate-pulse">就绪</Badge>
-                ) : (
-                  <>
-                    {getStatusDisplay(connected, error, errorCode)}
-                    {errorTime && (
-                      <span className="text-text-muted">{errorTime}</span>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {stats.total > 0 && (
-              <div
-                className="opacity-100 transition-all duration-200 sm:opacity-0 sm:group-hover:opacity-100 sm:translate-x-0 sm:group-hover:translate-x-0"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onToggle(!all已禁用 ? false : true);
-                }}
-              >
-                <Toggle
-                  size="sm"
-                  checked={!all已禁用}
-                  onChange={() => {}}
-                  title={all已禁用 ? "启用提供商" : "禁用提供商"}
-                />
-              </div>
-            )}
-            <div
-              {...attributes}
-              {...listeners}
-              onClick={handleDragClick}
-              className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 cursor-grab active:cursor-grabbing"
-              title="拖拽排序"
-            >
-              <div className="flex gap-0.5">
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-              </div>
-              <div className="flex gap-0.5">
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </Card>
-      </Link>
-    </div>
-  );
-}
-
-SortableProviderCard.propTypes = {
-  providerId: PropTypes.string.isRequired,
-  provider: PropTypes.shape({
-    id: PropTypes.string.isRequired,
-    name: PropTypes.string.isRequired,
-    color: PropTypes.string,
-    textIcon: PropTypes.string,
-  }).isRequired,
-  stats: PropTypes.shape({
-    connected: PropTypes.number,
-    error: PropTypes.number,
-    errorCode: PropTypes.string,
-    errorTime: PropTypes.string,
-  }).isRequired,
-  authType: PropTypes.string,
-  onToggle: PropTypes.func,
-};
-
-function ApiKeyProviderCard({
-  providerId,
-  provider,
-  stats,
-  authType,
-  onToggle,
-}) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: providerId });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-    zIndex: isDragging ? 1000 : "auto",
-  };
-
-  const { connected, error, errorCode, errorTime, all已禁用 } = stats;
-  const isCompatible = providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);
-  const isAnthropicCompatible = providerId.startsWith(
-    ANTHROPIC_COMPATIBLE_PREFIX,
-  );
-  const isReady = connected > 0;
-
-  const handleDragClick = (e) => {
-    e.stopPropagation();
-  };
-
   const getIconPath = () => {
-    if (isCompatible)
-      return provider.apiType === "responses"
-        ? "/providers/oai-r.png"
-        : "/providers/oai-cc.png";
-    if (isAnthropicCompatible) return "/providers/anthropic-m.png";
+    if (source === "compatible") return provider.iconPath;
     return `/providers/${provider.id}.png`;
   };
 
+  const getSourceBadge = () => {
+    if (source === "compatible") return <Badge variant="default" size="sm">自定义</Badge>;
+    if (source === "free") return <Badge variant="success" size="sm">免费</Badge>;
+    if (source === "freeTier") return <Badge variant="default" size="sm">Free Tier</Badge>;
+    return null;
+  };
+
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="group min-w-0"
-    >
+    <div ref={setNodeRef} style={style} className="group min-w-0">
       <Link href={`/dashboard/providers/${providerId}`} className="block">
         <Card
           padding="xs"
-          className={`h-full transition-all duration-300 ease-out ${all已禁用 ? "opacity-50" : "hover:scale-[1.02]"} ${isDragging ? "shadow-2xl" : ""}`}
+          className={`h-full transition-all duration-300 ease-out ${allDisabled ? "opacity-50" : "hover:scale-[1.02]"} ${isDragging ? "shadow-2xl" : ""}`}
         >
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="relative size-8 shrink-0 rounded-xl flex items-center justify-center transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg"
-              style={{
-                backgroundColor: `${provider.color?.length > 7 ? provider.color : provider.color + "15"}`,
-                boxShadow: isReady ? `0 0 12px ${provider.color}30` : "none"
-              }}
-            >
-              {isReady && (
-                <div 
-                  className="absolute -top-1 -right-1 size-3 rounded-full bg-green-500 border-2 border-white dark:border-zinc-800 shadow-sm"
-                  style={{ boxShadow: "0 0 8px rgba(34, 197, 94, 0.5)" }}
-                />
-              )}
-              <ProviderIcon
-                src={getIconPath()}
-                alt={provider.name}
-                size={30}
-                className="object-contain rounded-lg max-w-[30px] max-h-[30px]"
-                fallbackText={
-                  provider.textIcon || provider.id.slice(0, 2).toUpperCase()
-                }
-                fallbackColor={provider.color}
-              />
-            </div>
-            <div className="min-w-0">
-              <h3 className="truncate font-semibold transition-colors duration-200 group-hover:text-primary">
-                {provider.name}
-              </h3>
-              <div className="flex min-w-0 items-center gap-1.5 text-xs flex-wrap">
-                {all已禁用 ? (
-                  <Badge variant="default" size="sm">
-                    <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[12px]">
-                        pause_circle
-                      </span>
-                      已禁用
-                    </span>
-                  </Badge>
-                ) : (
-                  <>
-                    {getStatusDisplay(connected, error, errorCode)}
-                    {isCompatible && (
-                      <Badge variant="default" size="sm">
-                        {provider.apiType === "responses"
-                          ? "Responses"
-                          : "Chat"}
-                      </Badge>
-                    )}
-                    {isAnthropicCompatible && (
-                      <Badge variant="default" size="sm">
-                        Messages
-                      </Badge>
-                    )}
-                    {errorTime && (
-                      <span className="text-text-muted">{errorTime}</span>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {stats.total > 0 && (
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <div
-                className="opacity-100 transition-all duration-200 sm:opacity-0 sm:group-hover:opacity-100"
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onToggle(!all已禁用 ? false : true);
+                className="relative size-8 shrink-0 rounded-xl flex items-center justify-center transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg"
+                style={{
+                  backgroundColor: `${provider.color?.length > 7 ? provider.color : (provider.color || "#666") + "15"}`,
+                  boxShadow: isReady ? `0 0 12px ${provider.color || "#666"}30` : "none",
                 }}
               >
-                <Toggle
-                  size="sm"
-                  checked={!all已禁用}
-                  onChange={() => {}}
-                  title={all已禁用 ? "启用提供商" : "禁用提供商"}
+                {isReady && (
+                  <div className="absolute -top-1 -right-1 size-3 rounded-full bg-green-500 border-2 border-white dark:border-zinc-800 shadow-sm" style={{ boxShadow: "0 0 8px rgba(34, 197, 94, 0.5)" }} />
+                )}
+                <ProviderIcon
+                  src={getIconPath()}
+                  alt={provider.name}
+                  size={30}
+                  className="object-contain rounded-lg max-w-[32px] max-h-[32px]"
+                  fallbackText={provider.textIcon || providerId.slice(0, 2).toUpperCase()}
+                  fallbackColor={provider.color}
                 />
               </div>
-            )}
-            <div
-              {...attributes}
-              {...listeners}
-              onClick={handleDragClick}
-              className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 cursor-grab active:cursor-grabbing"
-              title="拖拽排序"
-            >
-              <div className="flex gap-0.5">
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
+              <div className="min-w-0">
+                <h3 className="truncate font-semibold transition-colors duration-200 group-hover:text-primary">
+                  {provider.name}
+                </h3>
+                <div className="flex min-w-0 items-center gap-1.5 text-xs flex-wrap">
+                  {allDisabled ? (
+                    <Badge variant="default" size="sm">
+                      <span className="flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[12px]">pause_circle</span>
+                        已禁用
+                      </span>
+                    </Badge>
+                  ) : isNoAuth ? (
+                    <Badge variant="success" size="sm" dot className="animate-pulse">就绪</Badge>
+                  ) : (
+                    <>
+                      {getStatusDisplay(connected, error, errorCode)}
+                      {errorTime && <span className="text-text-muted">{errorTime}</span>}
+                    </>
+                  )}
+                  {getSourceBadge()}
+                </div>
               </div>
-              <div className="flex gap-0.5">
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
-                <div className="w-1 h-1 rounded-full bg-text-muted" />
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {stats.total > 0 && (
+                <div
+                  className="opacity-100 transition-all duration-200 sm:opacity-0 sm:group-hover:opacity-100"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(!allDisabled); }}
+                >
+                  <Toggle size="sm" checked={!allDisabled} onChange={() => {}} title={allDisabled ? "启用" : "禁用"} />
+                </div>
+              )}
+              <div
+                {...attributes}
+                {...listeners}
+                onClick={(e) => e.stopPropagation()}
+                className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 cursor-grab active:cursor-grabbing"
+                title="拖拽排序"
+              >
+                {[0, 1].map((row) => (
+                  <div key={row} className="flex gap-0.5">
+                    {[0, 1, 2].map((i) => (
+                      <div key={i} className="w-1 h-1 rounded-full bg-text-muted" />
+                    ))}
+                  </div>
+                ))}
               </div>
             </div>
           </div>
-        </div>
-      </Card>
+        </Card>
       </Link>
     </div>
   );
 }
 
-ApiKeyProviderCard.propTypes = {
+ProviderCard.propTypes = {
   providerId: PropTypes.string.isRequired,
   provider: PropTypes.shape({
-    id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
     color: PropTypes.string,
     textIcon: PropTypes.string,
-    apiType: PropTypes.string,
   }).isRequired,
   stats: PropTypes.shape({
     connected: PropTypes.number,
     error: PropTypes.number,
     errorCode: PropTypes.string,
     errorTime: PropTypes.string,
+    allDisabled: PropTypes.bool,
   }).isRequired,
-  authType: PropTypes.string,
-  onToggle: PropTypes.func,
-};
-
-function ProviderTestResultsView({ results }) {
-  if (results.error && !results.results) {
-    return (
-      <div className="text-center py-6">
-        <span className="material-symbols-outlined text-red-500 text-[32px] mb-2 block">
-          error
-        </span>
-        <p className="text-sm text-red-400">{results.error}</p>
-      </div>
-    );
-  }
-
-  const { summary, mode } = results;
-  const items = results.results || [];
-  const modeLabel =
-    {
-      oauth: "OAuth",
-      free: "免费",
-      apikey: "API Key",
-      provider: "提供商",
-      all: "全部",
-    }[mode] || mode;
-
-  return (
-    <div className="flex min-w-0 flex-col gap-3">
-      {summary && (
-        <div className="flex flex-wrap items-center gap-2 text-xs mb-1 sm:gap-3">
-          <span className="text-text-muted">{modeLabel} 测试</span>
-          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
-            {summary.passed} 通过
-          </span>
-          {summary.failed > 0 && (
-            <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-400 font-medium">
-              {summary.failed} 失败
-            </span>
-          )}
-          <span className="text-text-muted sm:ml-auto">
-            {summary.total} 已测试
-          </span>
-        </div>
-      )}
-      {items.map((r, i) => (
-        <div
-          key={r.connectionId || i}
-          className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg bg-black/[0.03] px-3 py-2 text-xs dark:bg-white/[0.03] sm:flex-nowrap"
-        >
-          <span
-            className={`material-symbols-outlined text-[16px] ${r.valid ? "text-emerald-500" : "text-red-500"}`}
-          >
-            {r.valid ? "check_circle" : "error"}
-          </span>
-          <div className="min-w-0 flex-[1_1_160px]">
-            <span className="block truncate font-medium sm:inline">
-              {r.connectionName}
-            </span>
-            <span className="block truncate text-text-muted sm:ml-1.5 sm:inline">
-              ({r.provider})
-            </span>
-          </div>
-          {r.latencyMs !== undefined && (
-            <span className="shrink-0 text-text-muted font-mono tabular-nums">
-              {r.latencyMs}ms
-            </span>
-          )}
-          <span
-            className={`shrink-0 text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${
-              r.valid
-                ? "bg-emerald-500/15 text-emerald-400"
-                : "bg-red-500/15 text-red-400"
-            }`}
-          >
-            {r.valid ? "OK" : r.diagnosis?.type || "ERROR"}
-          </span>
-        </div>
-      ))}
-      {items.length === 0 && (
-        <div className="text-center py-4 text-text-muted text-sm">
-          此组中没有活动连接。
-        </div>
-      )}
-    </div>
-  );
-}
-
-ProviderTestResultsView.propTypes = {
-  results: PropTypes.shape({
-    mode: PropTypes.string,
-    results: PropTypes.array,
-    summary: PropTypes.shape({
-      total: PropTypes.number,
-      passed: PropTypes.number,
-      failed: PropTypes.number,
-    }),
-    error: PropTypes.string,
-  }).isRequired,
+  source: PropTypes.oneOf(["compatible", "free", "freeTier", "apikey"]).isRequired,
+  onToggle: PropTypes.func.isRequired,
 };

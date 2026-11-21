@@ -116,6 +116,11 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
+    const override = credentials?.providerSpecificData?.__baseUrlOverride;
+    if (override) {
+      const accountId = credentials?.providerSpecificData?.accountId;
+      return accountId ? override.replace("{accountId}", accountId) : override;
+    }
     if (this.provider?.startsWith?.("openai-compatible-")) {
       const baseUrl = credentials?.providerSpecificData?.baseUrl || OPENAI_COMPAT_BASE;
       const normalized = baseUrl.replace(/\/$/, "");

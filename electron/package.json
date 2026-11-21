@@ -20,6 +20,11 @@
       "main.js",
       "preload.js"
     ],
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "compression": "maximum",
     "extraResources": [
       {
         "from": "resources/cli",

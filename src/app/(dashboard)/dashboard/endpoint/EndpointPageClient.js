@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Card, Button, Input, Modal, CardSkeleton, Toggle, ConfirmModal } from "@/shared/components";
+import CombosCard from "@/shared/components/CombosCard";
+import { cn } from "@/shared/utils/cn";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { getCurrentLocale, onLocaleChange } from "@/i18n/runtime";
 import {
@@ -558,6 +560,7 @@ export default function APIPageClient({ machineId }) {
   };
 
   const [baseUrl, setBaseUrl] = useState("/v1");
+  const [hoveredCard, setHoveredCard] = useState(null);
 
   // Hydration fix: Only access window on client side
   useEffect(() => {
@@ -578,221 +581,134 @@ export default function APIPageClient({ machineId }) {
   const currentEndpoint = baseUrl;
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 items-start">
-      {/* 左列：API 端点 + Token 节省器 */}
-      <div className="flex flex-col gap-8">
-      {/* Endpoint Card */}
-      <Card>
-        <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary">api</span>
-          API Endpoint
-        </h2>
-
-        {/* Endpoint rows */}
-        <div className="flex flex-col gap-2">
-          {/* Local */}
-          <EndpointRow
-            label="Local"
-            url={currentEndpoint}
-            copyId="local_url"
-            copied={copied}
-            onCopy={copy}
-          />
-        </div>
-      </Card>
-
-      {/* Token Saver (RTK + Caveman) — 紧凑版 */}
-      <Card id="rtk" padding="sm">
-        <div className="flex items-center justify-between mb-1">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary">bolt</span>
-            Token Saver
-          </h2>
-        </div>
-        <div className="flex items-center justify-between py-3 border-b border-border gap-4">
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-sm">
-              压缩工具输出{" "}
-              <a
-                href="https://github.com/rtk-ai/rtk"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-normal text-primary underline hover:opacity-80"
-              >
-                (RTK)
-              </a>
-            </p>
-            <p className="text-xs text-text-muted">
-              git/grep/ls/tree/logs → 减少 60-90% 输入 Token
-            </p>
+    <div
+      className="grid grid-cols-1 xl:grid-cols-2 gap-6"
+      onMouseLeave={() => setHoveredCard(null)}
+    >
+      {/* Card 1: API URL */}
+      <div
+        onMouseEnter={() => setHoveredCard("endpoint")}
+        className={cn(
+          "transition-all duration-300 ease-out overflow-hidden",
+          hoveredCard === "endpoint"
+            ? "xl:col-span-1 xl:row-span-auto"
+            : ""
+        )}
+        style={{ minHeight: hoveredCard === "endpoint" ? "auto" : 240 }}
+      >
+        <Card className="h-full">
+          <h3 className="text-[13.5px] font-semibold mb-3 flex items-center gap-2">
+            <span className="material-symbols-outlined text-brand-500 text-[18px]">link</span>
+            API URL
+          </h3>
+          <div className="flex flex-col gap-2">
+            <EndpointRow label="本地" url={currentEndpoint} copyId="local_url" copied={copied} onCopy={copy} />
           </div>
-          <Toggle
-            checked={rtkEnabled}
-            onChange={() => handleRtkEnabled(!rtkEnabled)}
-          />
-        </div>
-        <div className="flex items-center justify-between pt-3 gap-4 flex-wrap">
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-sm">
-              压缩 LLM 输出{" "}
-              <a
-                href="https://github.com/JuliusBrussee/caveman"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-normal text-primary underline hover:opacity-80"
-              >
-                (Caveman)
-              </a>
-            </p>
-            <p className="text-xs text-text-muted">
-              简洁风格系统提示词 → 减少约 65% 输出 Token（最高 87%）
-            </p>
+        </Card>
+      </div>
+
+      {/* Card 2: API Keys */}
+      <div
+        onMouseEnter={() => setHoveredCard("keys")}
+        className="transition-all duration-300 ease-out overflow-hidden"
+        style={{ minHeight: hoveredCard === "keys" ? "auto" : 240 }}
+      >
+        <Card id="require-api-key" className="h-full flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-[13.5px] font-semibold flex items-center gap-2">
+              <span className="material-symbols-outlined text-brand-500 text-[18px]">vpn_key</span>
+              API Key
+            </h3>
+            <Button icon="add" size="sm" onClick={() => setShowAddModal(true)}>创建</Button>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            {cavemanEnabled && (
-              <div className="flex flex-col items-end gap-1">
-                <div className="flex items-center gap-1.5">
+
+          <div className="flex items-center justify-between pb-3 mb-2 border-b border-border-subtle">
+            <p className="text-[12px] text-text-muted">需要 API key 才能访问</p>
+            <Toggle checked={requireApiKey} onChange={() => handleRequireApiKey(!requireApiKey)} />
+          </div>
+
+          {keys.length === 0 ? (
+            <div className="text-center py-4">
+              <span className="material-symbols-outlined text-text-subtle text-2xl mb-1">vpn_key</span>
+              <p className="text-[11.5px] text-text-muted">还没有 API key</p>
+            </div>
+          ) : (
+            <div className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto space-y-0.5">
+                {keys.map((key) => (
+                  <div key={key.id} className={`group flex items-center justify-between py-2 border-b border-border-subtle/60 last:border-b-0 ${key.isActive === false ? "opacity-50" : ""}`}>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[12px] font-medium truncate">{key.name}</p>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <code className="text-[11px] text-text-muted font-mono">{visibleKeys.has(key.id) ? key.key : maskKey(key.key)}</code>
+                        <button onClick={() => toggleKeyVisibility(key.id)} className="p-0.5 hover:bg-surface-2 rounded text-text-muted hover:text-brand-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="material-symbols-outlined text-[12px]">{visibleKeys.has(key.id) ? "visibility_off" : "visibility"}</span>
+                        </button>
+                        <button onClick={() => copy(key.key, key.id)} className="p-0.5 hover:bg-surface-2 rounded text-text-muted hover:text-brand-500 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="material-symbols-outlined text-[12px]">{copied === key.id ? "check" : "content_copy"}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <Toggle size="sm" checked={key.isActive ?? true} onChange={(c) => {
+                      if (key.isActive && !c) {
+                        setConfirmState({ title: "暂停 API Key", message: `暂停 "${key.name}"？`, onConfirm: async () => { setConfirmState(null); handleToggleKey(key.id, c); } });
+                      } else { handleToggleKey(key.id, c); }
+                    }} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Card 3: 自定义 model ID */}
+      <div
+        onMouseEnter={() => setHoveredCard("combos")}
+        className="transition-all duration-300 ease-out overflow-hidden"
+        style={{ minHeight: hoveredCard === "combos" ? "auto" : 240 }}
+      >
+        <CombosCard />
+      </div>
+
+      {/* Card 4: Token 节省器 */}
+      <div
+        onMouseEnter={() => setHoveredCard("saver")}
+        className="transition-all duration-300 ease-out overflow-hidden"
+        style={{ minHeight: hoveredCard === "saver" ? "auto" : 240 }}
+      >
+        <Card id="rtk" className="h-full">
+          <h3 className="text-[13.5px] font-semibold mb-2 flex items-center gap-2">
+            <span className="material-symbols-outlined text-brand-500 text-[18px]">bolt</span>
+            Token 节省器
+          </h3>
+          <div className="flex items-center justify-between py-2.5 border-b border-border-subtle gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-medium">RTK 压缩工具</p>
+              <p className="text-[11px] text-text-muted">git/grep/ls/tree → 减 60-90% 输入 Token</p>
+            </div>
+            <Toggle checked={rtkEnabled} onChange={() => handleRtkEnabled(!rtkEnabled)} />
+          </div>
+          <div className="flex items-center justify-between pt-2.5 gap-3 flex-wrap">
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-medium">Caveman 精简输出</p>
+              <p className="text-[11px] text-text-muted">简洁系统提示词 → 减约 65% 输出 Token</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {cavemanEnabled && (
+                <div className="flex gap-1">
                   {visibleCavemanLevels.map((lvl) => (
-                    <button
-                      key={lvl.id}
-                      onClick={() => handleCavemanLevel(lvl.id)}
-                      className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
-                        cavemanLevel === lvl.id
-                          ? "bg-primary text-white border-primary"
-                          : "bg-transparent border-border text-text-muted hover:bg-surface-2"
-                      }`}
-                      title={lvl.desc}
-                    >
+                    <button key={lvl.id} onClick={() => handleCavemanLevel(lvl.id)} className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${cavemanLevel === lvl.id ? "bg-brand-500 text-white border-brand-500" : "bg-transparent border-border-subtle text-text-muted hover:bg-surface-2"}`}>
                       {lvl.label}
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-primary">
-                  {CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)?.desc}
-                </p>
-              </div>
-            )}
-            <Toggle
-              checked={cavemanEnabled}
-              onChange={() => handleCavemanEnabled(!cavemanEnabled)}
-            />
-          </div>
-        </div>
-      </Card>
-      </div>
-
-      {/* API Keys */}
-      <Card id="require-api-key">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary">vpn_key</span>
-            API Keys
-          </h2>
-          <Button icon="add" onClick={() => setShowAddModal(true)}>
-            Create Key
-          </Button>
-        </div>
-
-        <div className="flex items-center justify-between pb-4 mb-4 border-b border-border">
-          <div>
-            <p className="font-medium">Require API key</p>
-            <p className="text-sm text-text-muted">
-              Requests without a valid key will be rejected
-            </p>
-          </div>
-          <Toggle
-            checked={requireApiKey}
-            onChange={() => handleRequireApiKey(!requireApiKey)}
-          />
-        </div>
-
-        {isRemoteHost && !requireApiKey && (
-          <div className="mb-4 -mt-2">
-            <SecurityWarning message="Endpoint is exposed without an API key." />
-          </div>
-        )}
-
-        {keys.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
-              <span className="material-symbols-outlined text-[32px]">vpn_key</span>
+              )}
+              <Toggle checked={cavemanEnabled} onChange={() => handleCavemanEnabled(!cavemanEnabled)} />
             </div>
-            <p className="text-text-main font-medium mb-1">No API keys yet</p>
-            <p className="text-sm text-text-muted mb-4">Create your first API key to get started</p>
-            <Button icon="add" onClick={() => setShowAddModal(true)}>
-              Create Key
-            </Button>
           </div>
-        ) : (
-          <div className="flex flex-col">
-            {keys.map((key) => (
-              <div
-                key={key.id}
-                className={`group flex items-center justify-between py-3 border-b border-black/[0.03] dark:border-white/[0.03] last:border-b-0 ${key.isActive === false ? "opacity-60" : ""}`}
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium">{key.name}</p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <code className="text-xs text-text-muted font-mono">
-                      {visibleKeys.has(key.id) ? key.key : maskKey(key.key)}
-                    </code>
-                    <button
-                      onClick={() => toggleKeyVisibility(key.id)}
-                      className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                      title={visibleKeys.has(key.id) ? "Hide key" : "Show key"}
-                    >
-                      <span className="material-symbols-outlined text-[14px]">
-                        {visibleKeys.has(key.id) ? "visibility_off" : "visibility"}
-                      </span>
-                    </button>
-                    <button
-                      onClick={() => copy(key.key, key.id)}
-                      className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                    >
-                      <span className="material-symbols-outlined text-[14px]">
-                        {copied === key.id ? "check" : "content_copy"}
-                      </span>
-                    </button>
-                  </div>
-                  <p className="text-xs text-text-muted mt-1">
-                    Created {new Date(key.createdAt).toLocaleDateString()}
-                  </p>
-                  {key.isActive === false && (
-                    <p className="text-xs text-orange-500 mt-1">Paused</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Toggle
-                    size="sm"
-                    checked={key.isActive ?? true}
-                    onChange={(checked) => {
-                      if (key.isActive && !checked) {
-                        setConfirmState({
-                          title: "Pause API Key",
-                          message: `Pause API key "${key.name}"?\n\nThis key will stop working immediately but can be resumed later.`,
-                          onConfirm: async () => {
-                            setConfirmState(null);
-                            handleToggleKey(key.id, checked);
-                          }
-                        });
-                      } else {
-                        handleToggleKey(key.id, checked);
-                      }
-                    }}
-                    title={key.isActive ? "Pause key" : "Resume key"}
-                  />
-                  <button
-                    onClick={() => handleDeleteKey(key.id)}
-                    className="p-2 hover:bg-red-500/10 rounded text-red-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">delete</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+        </Card>
+      </div>
 
       {/* Add Key Modal */}
       <Modal

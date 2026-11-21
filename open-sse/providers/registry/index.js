@@ -50,7 +50,6 @@ import p47 from "./iflow.js";
 import p48 from "./inworld.js";
 import p49 from "./jina-ai.js";
 import p50 from "./jina-reader.js";
-import p51 from "./kilo-free.js";
 import p52 from "./kilocode.js";
 import p53 from "./kimi-coding.js";
 import p54 from "./kimi.js";
@@ -68,7 +67,6 @@ import p65 from "./ollama-local.js";
 import p66 from "./ollama.js";
 import p67 from "./openai.js";
 import p68 from "./opencode-go.js";
-import p69 from "./opencode.js";
 import p70 from "./openrouter.js";
 import p71 from "./perplexity-web.js";
 import p72 from "./perplexity.js";
@@ -99,6 +97,14 @@ import p96 from "./xiaomi-mimo.js";
 import p97 from "./xiaomi-tokenplan.js";
 import p98 from "./xunfei.js";
 import p99 from "./youcom.js";
+import p100 from "./agnes.js";
+import p101 from "./meituan.js";
+import p102 from "./baichuan.js";
+import p103 from "./yi.js";
+import p104 from "./skywork.js";
+import p105 from "./modelbest.js";
+import p106 from "./huawei-pangu.js";
+import p107 from "./360ai.js";
 
 export default [
   p0,
@@ -152,7 +158,6 @@ export default [
   p48,
   p49,
   p50,
-  p51,
   p52,
   p53,
   p54,
@@ -170,7 +175,6 @@ export default [
   p66,
   p67,
   p68,
-  p69,
   p70,
   p71,
   p72,
@@ -200,5 +204,13 @@ export default [
   p96,
   p97,
   p98,
-  p99
+  p99,
+  p100,
+  p101,
+  p102,
+  p103,
+  p104,
+  p105,
+  p106,
+  p107
 ];

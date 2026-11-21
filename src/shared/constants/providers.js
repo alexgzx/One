@@ -21,6 +21,7 @@ function buildProviderEntry(r) {
   return {
     ...display,
     id: r.id,
+    baseUrl: r.transport?.baseUrl || "",
     alias: r.uiAlias || r.alias,
     ...(r.hidden ? { hidden: true } : {}),
     ...mediaFields,
@@ -31,6 +32,7 @@ function buildProviderEntry(r) {
     ...(r.hasProviderSpecificData ? { hasProviderSpecificData: true } : {}),
     ...(r.noAuth ? { noAuth: true } : {}),
     ...(r.passthroughModels ? { passthroughModels: true } : {}),
+    ...(r.cli ? { cli: r.cli } : {}),
     ...(r.hasOAuth ? { hasOAuth: true } : {}),
     ...(r.authModes ? { authModes: r.authModes } : {}),
     ...(r.authType ? { authType: r.authType } : {}),

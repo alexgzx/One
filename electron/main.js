@@ -30,6 +30,53 @@ let isQuitting = false;
 let sidebarWidth = 240;
 const TOPBAR_HEIGHT = 96;  // 48px 顶栏 + 48px 返回按钮
 
+// ===== 面板闲置自动销毁 =====
+const IDLE_TIMEOUT_MS = parseInt(process.env.ELECTRON_IDLE_TIMEOUT || '300000', 10); // 默认 5 分钟
+let idleTimer = null;
+
+// ===== 窗口状态持久化 =====
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    const bounds = mainWindow.getBounds();
+    fs.writeFileSync(getWindowStatePath(), JSON.stringify(bounds));
+  } catch {}
+}
+function restoreWindowState() {
+  try {
+    if (!fs.existsSync(getWindowStatePath())) return null;
+    const s = JSON.parse(fs.readFileSync(getWindowStatePath(), 'utf8'));
+    if (s && s.width && s.height) return s;
+  } catch {}
+  return null;
+}
+
+// ===== 闲置计时器 =====
+function resetIdleTimer() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+}
+function startIdleTimer() {
+  resetIdleTimer();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  idleTimer = setTimeout(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    // 面板闲置超时 → 销毁 BrowserWindow + BrowserView（托盘 + 网关不受影响）
+    log(`[Idle] Panel idle ${IDLE_TIMEOUT_MS / 1000}s, destroying BrowserWindow`);
+    destroyPanel();
+  }, IDLE_TIMEOUT_MS);
+}
+function destroyPanel() {
+  resetIdleTimer();
+  if (browserView) closeBrowserView();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    saveWindowState();
+    mainWindow.destroy();
+  }
+}
+
 function getResourcePath() {
   if (app.isPackaged) {
     return path.join(process.resourcesPath);
@@ -359,19 +406,27 @@ function hideLoadingWindow() {
 
 function createMainWindow() {
   const iconPath = getIconPath();
+  const savedBounds = restoreWindowState();
 
   const windowOptions = {
-    width: 1280,
-    height: 800,
+    width: savedBounds?.width || 1280,
+    height: savedBounds?.height || 800,
+    x: savedBounds?.x,
+    y: savedBounds?.y,
     minWidth: 800,
     minHeight: 600,
     title: 'One',
     show: false,
+    backgroundColor: '#0a0a0a',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true,
+      backgroundThrottling: true,
+      spellcheck: false,
+      webgl: false,
+      devTools: !app.isPackaged,
     }
   };
 
@@ -388,16 +443,28 @@ function createMainWindow() {
     mainWindow.show();
   });
 
+  // 关闭 = 销毁 BrowserWindow（保留托盘 + 网关子进程）
   mainWindow.on('close', (e) => {
     if (!isQuitting) {
       e.preventDefault();
-      mainWindow.hide();
+      log('[Window] Close → destroy panel (tray + gateway keep running)');
+      destroyPanel();
+      return;
     }
+    saveWindowState();
   });
+
+  // 闲置计时器：窗口获得焦点 → 重置；失去焦点 → 开始计时
+  mainWindow.on('focus', resetIdleTimer);
+  mainWindow.on('show', resetIdleTimer);
+  mainWindow.on('blur', startIdleTimer);
+  mainWindow.on('minimize', startIdleTimer);
 
   mainWindow.on('resize', () => {
     updateBrowserViewBounds();
   });
+
+  mainWindow.on('moved', saveWindowState);
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(`http://localhost:${serverPort}`)) {
@@ -433,9 +500,19 @@ function createTray() {
     {
       label: '显示主窗口',
       click: () => {
-        if (mainWindow) {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          createMainWindow();
+        } else {
           mainWindow.show();
           mainWindow.focus();
+        }
+      }
+    },
+    {
+      label: '销毁面板（后台运行）',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          destroyPanel();
         }
       }
     },
@@ -468,13 +545,11 @@ function createTray() {
   tray.setContextMenu(contextMenu);
 
   tray.on('double-click', () => {
-    if (mainWindow) {
-      if (mainWindow.isVisible()) {
-        mainWindow.hide();
-      } else {
-        mainWindow.show();
-        mainWindow.focus();
-      }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createMainWindow();
+    } else {
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
 }
@@ -510,6 +585,17 @@ function setAutoStartEnabled(enabled) {
 
 ipcMain.handle('get-server-port', () => serverPort);
 ipcMain.handle('get-app-version', () => app.getVersion());
+
+// ===== 面板控制 IPC =====
+ipcMain.handle('ping-activity', () => {
+  resetIdleTimer();
+  return { ok: true };
+});
+ipcMain.handle('close-panel', () => {
+  destroyPanel();
+  return { ok: true };
+});
+ipcMain.handle('get-idle-timeout', () => IDLE_TIMEOUT_MS);
 
 // BrowserView IPC 处理器
 ipcMain.handle('browser-view:open', (event, url) => {

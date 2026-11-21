@@ -149,3 +149,8 @@ src/shared/utils/browserViewCleanup.js
 内置提供商API_URL清单.csv
 open-sse/translator/formats/responsesApi.js
 一键启动.bat
+
+# ============================================================
+# Local reference projects (not for upload)
+# ============================================================
+hulue/

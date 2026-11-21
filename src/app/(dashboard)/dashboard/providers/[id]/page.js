@@ -34,6 +34,11 @@ export default function ProviderDetailPage() {
   const [connections, setConnections] = useState([]);
   const [loading, setLoading] = useState(true);
   const [providerNode, setProviderNode] = useState(null);
+  const [providerBaseUrlOverride, setProviderBaseUrlOverride] = useState("");
+  const [baseUrlInput, setBaseUrlInput] = useState("");
+  const [baseUrlSaving, setBaseUrlSaving] = useState(false);
+  const [baseUrlSaved, setBaseUrlSaved] = useState(false);
+  const [baseUrlError, setBaseUrlError] = useState("");
   const [proxyPools, setProxyPools] = useState([]);
   const [showOAuthModal, setShowOAuthModal] = useState(false);
   const [showIFlowCookieModal, setShowIFlowCookieModal] = useState(false);
@@ -129,6 +134,13 @@ export default function ProviderDetailPage() {
         type: providerNode.type,
       }
     : (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId] || WEB_COOKIE_PROVIDERS[providerId]);
+  const effectiveBaseUrl = providerBaseUrlOverride || providerInfo?.baseUrl || "";
+
+  useEffect(() => {
+    const timer = setTimeout(() => setBaseUrlInput(effectiveBaseUrl), 0);
+    return () => clearTimeout(timer);
+  }, [effectiveBaseUrl]);
+
   const authModes = providerInfo?.authModes || [];
   const isOAuth = !!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth");
   const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
@@ -249,6 +261,10 @@ export default function ProviderDetailPage() {
         const filtered = (connectionsData.connections || []).filter(c => c.provider === providerId);
         setConnections(filtered);
       }
+      const baseUrlMap = settingsData.providerBaseUrls || {};
+      setProviderBaseUrlOverride(
+        baseUrlMap[providerId] || baseUrlMap[getProviderAlias(providerId)] || ""
+      );
       if (proxyPoolsRes.ok) {
         setProxyPools(proxyPoolsData.proxyPools || []);
       }
@@ -285,6 +301,55 @@ export default function ProviderDetailPage() {
       setLoading(false);
     }
   }, [providerId, isCompatible]);
+
+  const handleSaveBaseUrl = async (value = baseUrlInput) => {
+    const nextValue = String(value || "").trim();
+    if (!nextValue) {
+      setBaseUrlError("API URL 不能为空");
+      return;
+    }
+    setBaseUrlSaving(true);
+    setBaseUrlError("");
+    setBaseUrlSaved(false);
+    try {
+      const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/base-url`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: nextValue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "保存失败");
+      setProviderBaseUrlOverride(nextValue);
+      setBaseUrlInput(nextValue);
+      setBaseUrlSaved(true);
+    } catch (error) {
+      setBaseUrlError(error.message || "保存失败");
+    } finally {
+      setBaseUrlSaving(false);
+    }
+  };
+
+  const handleResetBaseUrl = async () => {
+    setBaseUrlSaving(true);
+    setBaseUrlError("");
+    setBaseUrlSaved(false);
+    try {
+      const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/base-url`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: "" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "恢复失败");
+      setProviderBaseUrlOverride("");
+      setBaseUrlInput(data.baseUrl || providerInfo?.baseUrl || "");
+      setBaseUrlSaved(true);
+    } catch (error) {
+      setBaseUrlError(error.message || "恢复失败");
+    } finally {
+      setBaseUrlSaving(false);
+    }
+  };
 
   const handleUpdateNode = async (formData) => {
     try {
@@ -391,9 +456,13 @@ export default function ProviderDetailPage() {
   };
 
   useEffect(() => {
-    fetchConnections();
-    fetchAliases();
-    fetchDisabledModels();
+    // Defer to a microtask so the initial load does not set state synchronously
+    // inside the effect body.
+    queueMicrotask(() => {
+      fetchConnections();
+      fetchAliases();
+      fetchDisabledModels();
+    });
   }, [fetchConnections, fetchAliases, fetchDisabledModels]);
 
   // Fetch suggested models from provider's public API (if configured)
@@ -725,7 +794,10 @@ export default function ProviderDetailPage() {
   };
 
   useEffect(() => {
-    setSelectedConnectionIds((prev) => prev.filter((id) => connections.some((conn) => conn.id === id)));
+    const timer = setTimeout(() => {
+      setSelectedConnectionIds((prev) => prev.filter((id) => connections.some((conn) => conn.id === id)));
+    }, 0);
+    return () => clearTimeout(timer);
   }, [connections]);
 
   const selectedProxySummary = (() => {
@@ -917,6 +989,55 @@ export default function ProviderDetailPage() {
     } finally {
       setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
     }
+  };
+
+  // Serial test all models — one at a time, auto continue
+  const [allModelsTesting, setAllModelsTesting] = useState(false);
+  const [allModelsTestProgress, setAllModelsTestProgress] = useState({ done: 0, total: 0, pass: 0, fail: 0 });
+  const stopTestAllRef = useRef(false);
+
+  const handleTestAllModels = async () => {
+    if (allModelsTesting) { stopTestAllRef.current = true; return; }
+    const allIds = [
+      ...models,
+      ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
+    ].filter((m) => { const k = getModelKind(m); return !k || k === "llm" && !disabledModelIds.includes(m.id); }).map((m) => m.id);
+    // Also include custom models
+    Object.entries(modelAliases).forEach(([alias, fullModel]) => {
+      const prefix = `${providerStorageAlias}/`;
+      if (fullModel.startsWith(prefix)) allIds.push(fullModel.slice(prefix.length));
+    });
+    if (allIds.length === 0) return;
+
+    stopTestAllRef.current = false;
+    setAllModelsTesting(true);
+    setModelTestResults({});
+    setAllModelsTestProgress({ done: 0, total: allIds.length, pass: 0, fail: 0 });
+
+    let pass = 0, fail = 0;
+    for (let i = 0; i < allIds.length; i++) {
+      if (stopTestAllRef.current) break;
+      const modelId = allIds[i];
+      setTestingModelIds((prev) => new Set(prev).add(modelId));
+      try {
+        const res = await fetch("/api/models/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
+        });
+        const data = await res.json();
+        const ok = !!data.ok;
+        if (ok) pass++; else fail++;
+        setModelTestResults((prev) => ({ ...prev, [modelId]: ok ? "ok" : "error" }));
+      } catch {
+        fail++;
+        setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+      }
+      setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
+      setAllModelsTestProgress({ done: i + 1, total: allIds.length, pass, fail });
+      await sleep(300);
+    }
+    setAllModelsTesting(false);
   };
 
   const renderModelsSection = () => {
@@ -1167,6 +1288,7 @@ export default function ProviderDetailPage() {
             <p className="text-text-muted">
               {connections.length} connection{connections.length === 1 ? "" : "s"}
             </p>
+
           </div>
         </div>
       </div>
@@ -1194,6 +1316,68 @@ export default function ProviderDetailPage() {
           )}
         </div>
       )}
+
+      {effectiveBaseUrl ? (
+        <Card className="p-5">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold">API URL</h2>
+                <p className="mt-0.5 text-xs text-text-muted">
+                  已自动填充，无需操作；厂商地址变更时可在此修改
+                </p>
+              </div>
+              {providerBaseUrlOverride ? (
+                <span className="rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  已自定义
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={baseUrlInput}
+                onChange={(event) => {
+                  setBaseUrlInput(event.target.value);
+                  setBaseUrlSaved(false);
+                  setBaseUrlError("");
+                }}
+                spellCheck={false}
+                className="h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-3.5 font-mono text-sm text-text-primary outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+              <div className="flex shrink-0 items-center gap-3">
+                <Button
+                  onClick={() => handleSaveBaseUrl()}
+                  disabled={baseUrlSaving || baseUrlInput.trim() === effectiveBaseUrl}
+                >
+                  {baseUrlSaving ? "保存中..." : "确认"}
+                </Button>
+                {providerBaseUrlOverride ? (
+                  <button
+                    type="button"
+                    onClick={handleResetBaseUrl}
+                    disabled={baseUrlSaving}
+                    className="text-xs text-text-muted hover:text-text-primary hover:underline disabled:opacity-50"
+                  >
+                    恢复默认
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {baseUrlSaved || baseUrlError ? (
+              <div className="text-xs">
+                {baseUrlSaved ? (
+                  <span className="text-emerald-600 dark:text-emerald-400">已保存，新请求将使用该地址</span>
+                ) : (
+                  <span className="text-red-500">{baseUrlError}</span>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
 
       {isCompatible && providerNode && (
         <Card>
@@ -1470,17 +1654,37 @@ export default function ProviderDetailPage() {
       {/* Models */}
       <Card>
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg font-semibold">
-            {"可用模型"}
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold">可用模型</h2>
+            {allModelsTesting && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-500/10 text-brand-600 dark:text-brand-400 text-[11px] font-medium">
+                <span className="material-symbols-outlined text-[12px] animate-pulse">sync</span>
+                测试中 {allModelsTestProgress.done}/{allModelsTestProgress.total}
+                {allModelsTestProgress.pass > 0 && <span className="text-emerald-500">✓{allModelsTestProgress.pass}</span>}
+                {allModelsTestProgress.fail > 0 && <span className="text-red-500">✗{allModelsTestProgress.fail}</span>}
+              </span>
+            )}
+          </div>
           {!isCompatible && (() => {
             const allIds = [
               ...models,
               ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
             ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => m.id);
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
+            const canTestAll = (connections.length > 0 || isFreeNoAuth) && activeIds.length > 0;
             return (
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
+                {canTestAll && (
+                  <Button
+                    size="sm"
+                    variant={allModelsTesting ? "secondary" : "ghost"}
+                    icon={allModelsTesting ? "stop" : "bolt"}
+                    onClick={handleTestAllModels}
+                    className={allModelsTesting ? "!bg-amber-500/10 !text-amber-600 dark:!text-amber-400 !border-amber-500/30" : ""}
+                  >
+                    {allModelsTesting ? "停止测试" : `测试全部 (${activeIds.length})`}
+                  </Button>
+                )}
                 {disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>
                     全部启用

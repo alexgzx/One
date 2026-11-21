@@ -19,7 +19,11 @@ const nextConfig = {
   },
   outputFileTracingRoot: tracingRoot,
   outputFileTracingExcludes: {
-    "*": ["./gitbook/**/*"]
+    "*": [
+      "./gitbook/**/*",
+      "**/caniuse-lite/**",
+      "**/baseline-browser-mapping/**",
+    ]
   },
   images: {
     unoptimized: true

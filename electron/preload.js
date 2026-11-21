@@ -4,6 +4,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getServerPort: () => ipcRenderer.invoke('get-server-port'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
 
+  // 面板控制 - 用于闲置自动销毁/按需重建
+  pingActivity: () => ipcRenderer.invoke('ping-activity'),
+  closePanel: () => ipcRenderer.invoke('close-panel'),
+  getIdleTimeout: () => ipcRenderer.invoke('get-idle-timeout'),
+
   // BrowserView 管理 - 用于 Vibe coding 等内嵌网页功能
   openBrowserView: (url) => ipcRenderer.invoke('browser-view:open', url),
   closeBrowserView: () => ipcRenderer.invoke('browser-view:close'),

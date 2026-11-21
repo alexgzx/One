@@ -11,7 +11,7 @@ export default {
     textIcon: "KM",
     website: "https://kimi.moonshot.cn",
     notice: {
-      apiKeyUrl: "https://platform.moonshot.ai/console/api-keys",
+      apiKeyUrl: "https://www.kimi.com/code/console",
     },
   },
   category: "apikey",

@@ -9,7 +9,7 @@ export default {
     textIcon: "ALi",
     website: "https://bailian.console.aliyun.com",
     notice: {
-      apiKeyUrl: "https://bailian.console.aliyun.com/?apiKey=1",
+      apiKeyUrl: "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan",
     },
   },
   category: "apikey",

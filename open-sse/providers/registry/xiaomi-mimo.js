@@ -13,7 +13,7 @@ export default {
     textIcon: "XM",
     website: "https://xiaomimimo.com",
     notice: {
-      apiKeyUrl: "https://xiaomimimo.com",
+      apiKeyUrl: "https://platform.xiaomimimo.com/#/console/api-keys",
     },
   },
   category: "apikey",
