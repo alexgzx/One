@@ -94,31 +94,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # sql.js 已由 build-cli.js 从根目录依赖复制到 standalone 运行包。
-          # 这里只做兜底复制和硬校验，严禁在 cli/app 执行 npm install：
-          # 该目录 package.json 含完整前端/开发依赖，会把数百个非运行包带入安装包。
+          # standalone 可能只追踪到 JS 入口而漏掉 WASM；逐文件补拷并硬校验。
+          # 严禁在 cli/app 执行 npm install，避免把数百个非运行包带入安装包。
           SQLJS="cli/app/node_modules/sql.js"
-          if [ ! -f "$SQLJS/package.json" ]; then
-            echo "📦 sql.js missing from standalone bundle; copying only sql.js from root dependencies..."
-            if [ ! -d "node_modules/sql.js" ]; then
-              echo "❌ Root node_modules/sql.js is missing; cannot create self-contained bundle"
+          SQLJS_SOURCE="node_modules/sql.js"
+          for file in package.json dist/sql-wasm.js dist/sql-wasm.wasm; do
+            if [ ! -s "$SQLJS/$file" ]; then
+              echo "📦 Missing $SQLJS/$file; copying only this runtime file..."
+              if [ ! -s "$SQLJS_SOURCE/$file" ]; then
+                echo "❌ Required source file missing or empty: $SQLJS_SOURCE/$file"
+                exit 1
+              fi
+              mkdir -p "$SQLJS/$(dirname "$file")"
+              cp "$SQLJS_SOURCE/$file" "$SQLJS/$file"
+            fi
+            if [ ! -s "$SQLJS/$file" ]; then
+              echo "❌ Required SQLite runtime file missing or empty: $SQLJS/$file"
               exit 1
             fi
-            mkdir -p cli/app/node_modules
-            rm -rf "$SQLJS"
-            cp -R node_modules/sql.js "$SQLJS"
-          fi
-
-          # sql.js 是纯 JS + WASM，Windows x64 与 macOS arm64 共用；两个文件都必须存在且非空。
-          SQLJS_ENTRY="$SQLJS/dist/sql-wasm.js"
-          WASM="$SQLJS/dist/sql-wasm.wasm"
-          for file in "$SQLJS_ENTRY" "$WASM"; do
-            if [ ! -s "$file" ]; then
-              echo "❌ Required SQLite runtime file missing or empty: $file"
-              ls -la "$SQLJS/dist/" || true
-              exit 1
-            fi
-            echo "✅ $file ($(stat -c%s "$file" 2>/dev/null || stat -f%z "$file") bytes)"
+            echo "✅ $SQLJS/$file ($(stat -c%s "$SQLJS/$file" 2>/dev/null || stat -f%z "$SQLJS/$file") bytes)"
           done
 
       - name: Prune build artifacts

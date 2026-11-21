@@ -221,26 +221,41 @@ if (fs.existsSync(customServerSrc)) {
 // Windows EBUSY during global CLI updates. node:sqlite (Node ≥22.5) is also
 // available as a no-install middle tier.
 console.log("3️⃣ b Configuring SQLite drivers...");
-function ensureModuleInBundle(pkg) {
+function ensureModuleInBundle(pkg, requiredFiles = ["package.json"]) {
   const dest = path.join(cliAppDir, "node_modules", pkg);
-  if (fs.existsSync(dest)) {
-    console.log(`✅ ${pkg} already bundled`);
-    return;
-  }
   const candidates = [
     path.join(appDir, "node_modules", pkg),
     path.join(rootDir, "node_modules", pkg),
   ];
-  const src = candidates.find((p) => fs.existsSync(p));
-  if (!src) {
-    console.warn(`⚠️  ${pkg} not found locally — bundle will rely on node:sqlite or runtime install`);
-    return;
+  const hasFile = (base, file) => {
+    const filePath = path.join(base, file);
+    return fs.existsSync(filePath) && fs.statSync(filePath).size > 0;
+  };
+
+  // standalone 可能只追踪到 JS 入口而漏掉 WASM，必须逐文件校验并补拷。
+  for (const file of requiredFiles) {
+    if (hasFile(dest, file)) continue;
+    const src = candidates.find((candidate) => hasFile(candidate, file));
+    if (!src) {
+      throw new Error(`Required ${pkg} runtime file not found locally: ${file}`);
+    }
+    const destFile = path.join(dest, file);
+    fs.mkdirSync(path.dirname(destFile), { recursive: true });
+    fs.copyFileSync(path.join(src, file), destFile);
+    console.log(`✅ Bundled ${pkg}/${file}`);
   }
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  copyRecursive(src, dest);
-  console.log(`✅ Bundled ${pkg}`);
+
+  const missingFiles = requiredFiles.filter((file) => !hasFile(dest, file));
+  if (missingFiles.length > 0) {
+    throw new Error(`Incomplete ${pkg} runtime: ${missingFiles.join(", ")}`);
+  }
+  console.log(`✅ ${pkg} runtime complete`);
 }
-ensureModuleInBundle("sql.js");
+ensureModuleInBundle("sql.js", [
+  "package.json",
+  "dist/sql-wasm.js",
+  "dist/sql-wasm.wasm",
+]);
 const betterDir = path.join(cliAppDir, "node_modules", "better-sqlite3");
 if (fs.existsSync(betterDir)) {
   fs.rmSync(betterDir, { recursive: true, force: true });
