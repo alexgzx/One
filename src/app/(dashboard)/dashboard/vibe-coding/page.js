@@ -5,15 +5,29 @@ import { useRouter } from "next/navigation";
 import {
   Sparkles, BookOpen, FileText, Wrench, Gem, Compass, Radar, Palette,
   GraduationCap, GripVertical, Gamepad2, Briefcase, Code2, BadgeCheck, Bot,
-  Package, Search, RotateCcw, ArrowUpRight,
+  Package, Search, RotateCcw, ArrowUpRight, Newspaper, Plus, X, Globe, Trash2,
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import Draggable from "react-draggable";
 
 const CATEGORIES = ["全部", "课程", "工具", "文档", "社区", "资料"];
 
+const CUSTOM_CARDS_KEY = "vibe-custom-cards";
+
 // 卡片配置
 const vibeCards = [
+  {
+    id: "aihot-news",
+    title: "AI HOT 资讯",
+    description: "每日 AI 精选、热点、日报与周报，一站看完行业动态。",
+    category: "资料",
+    url: "https://aihot.news/",
+    icon: Newspaper,
+    bgColor: "bg-red-50 dark:bg-red-500/15",
+    iconColor: "text-red-500 dark:text-red-400",
+    // aihot.news 设置了 X-Frame-Options: SAMEORIGIN，无法用内嵌 iframe 打开
+    external: true,
+  },
   {
     id: "ai-agent-learn",
     title: "AI Agent学习平台",
@@ -167,7 +181,7 @@ const vibeCards = [
   },
 ];
 
-function VibeCard({ title, description, category, icon: Icon, bgColor, iconColor, featured, onClick }) {
+function VibeCard({ title, description, category, icon: Icon, bgColor, iconColor, featured, external, onDelete, onClick }) {
   return (
     <div
       className={cn(
@@ -192,9 +206,24 @@ function VibeCard({ title, description, category, icon: Icon, bgColor, iconColor
       <div className="pointer-events-none absolute -right-10 -top-12 h-28 w-28 rounded-full bg-blue-400/15 opacity-70 blur-2xl transition-opacity duration-300 group-hover:opacity-100 dark:bg-blue-500/10" />
 
       {/* 拖拽手柄 */}
-      <div className="absolute top-2.5 right-2.5 opacity-0 group-hover:opacity-30 transition-opacity duration-200 cursor-move">
+      <div className="absolute top-2.5 right-10 opacity-0 group-hover:opacity-30 transition-opacity duration-200 cursor-move">
         <GripVertical size={14} className="text-zinc-400 dark:text-zinc-500" />
       </div>
+
+      {/* 删除按钮：仅自定义网站显示 */}
+      {onDelete ? (
+        <button
+          type="button"
+          title="删除这个网站"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete();
+          }}
+          className="absolute right-2.5 top-2.5 z-10 flex size-6 items-center justify-center rounded-md text-zinc-400 opacity-0 transition-opacity duration-200 hover:bg-red-50 hover:text-red-500 group-hover:opacity-100 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+        >
+          <Trash2 size={13} />
+        </button>
+      ) : null}
 
       <div className="relative mb-3 flex items-center justify-between gap-2">
         <div
@@ -223,7 +252,7 @@ function VibeCard({ title, description, category, icon: Icon, bgColor, iconColor
 
       <div className="relative mt-auto flex items-center justify-end pt-3">
         <span className="flex items-center gap-1 text-[11px] font-medium text-blue-500 opacity-0 transition-opacity duration-200 group-hover:opacity-100 dark:text-blue-300">
-          打开
+          {external ? "新窗口打开" : "打开"}
           <ArrowUpRight size={13} />
         </span>
       </div>
@@ -245,15 +274,87 @@ export default function VibeCodingPage() {
     return {};
   });
 
+  // 用户自定义网站（只存数据字段，图标在渲染时补齐）
+  const [customCards, setCustomCards] = useState(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = localStorage.getItem(CUSTOM_CARDS_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showAddDialog, setShowAddDialog] = useState(false);
+  const [draft, setDraft] = useState({ title: "", url: "", description: "", category: "资料" });
+  const [formError, setFormError] = useState("");
+
   // 保存位置到 localStorage
   useEffect(() => {
     localStorage.setItem("vibe-card-positions", JSON.stringify(positions));
   }, [positions]);
 
-  const handleCardClick = (url, title) => {
-    const encodedUrl = encodeURIComponent(url);
-    const encodedTitle = encodeURIComponent(title);
+  // 保存自定义网站到 localStorage
+  useEffect(() => {
+    localStorage.setItem(CUSTOM_CARDS_KEY, JSON.stringify(customCards));
+  }, [customCards]);
+
+  const handleCardClick = (card) => {
+    // 外部站点（如 aihot.news）禁止 iframe 嵌入，直接用新窗口打开；
+    // Electron 下 window.open 会被主进程拦截并交给系统浏览器。
+    if (card.external) {
+      window.open(card.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const encodedUrl = encodeURIComponent(card.url);
+    const encodedTitle = encodeURIComponent(card.title);
     router.push(`/dashboard/vibe-coding/viewer?url=${encodedUrl}&title=${encodedTitle}`);
+  };
+
+  const handleAddWebsite = () => {
+    const title = draft.title.trim();
+    let url = draft.url.trim();
+
+    if (!title) {
+      setFormError("请填写网站名称");
+      return;
+    }
+    if (!url) {
+      setFormError("请填写网站地址");
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("bad protocol");
+    } catch {
+      setFormError("网址格式不正确，请填写 http:// 或 https:// 开头的地址");
+      return;
+    }
+
+    setCustomCards((prev) => [
+      ...prev,
+      {
+        id: `custom-${Date.now()}`,
+        title,
+        url,
+        description: draft.description.trim() || "我的自定义网站",
+        category: draft.category,
+      },
+    ]);
+    setDraft({ title: "", url: "", description: "", category: "资料" });
+    setFormError("");
+    setShowAddDialog(false);
+  };
+
+  const handleDeleteCard = (id) => {
+    setCustomCards((prev) => prev.filter((card) => card.id !== id));
+    setPositions((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   };
 
   const handleDragStop = (id, data) => {
@@ -269,7 +370,17 @@ export default function VibeCodingPage() {
   };
 
   const keyword = query.trim().toLowerCase();
-  const visibleCards = vibeCards.filter((card) => {
+  // 自定义网站统一使用通用地球图标和新窗口打开
+  const customCardViews = customCards.map((card) => ({
+    ...card,
+    icon: Globe,
+    bgColor: "bg-cyan-50 dark:bg-cyan-500/15",
+    iconColor: "text-cyan-600 dark:text-cyan-400",
+    external: true,
+    custom: true,
+  }));
+  const allCards = [...vibeCards, ...customCardViews];
+  const visibleCards = allCards.filter((card) => {
     const matchesCategory = category === "全部" || card.category === category;
     const matchesKeyword = !keyword
       || card.title.toLowerCase().includes(keyword)
@@ -324,6 +435,17 @@ export default function VibeCodingPage() {
           </div>
           <button
             type="button"
+            onClick={() => {
+              setFormError("");
+              setShowAddDialog(true);
+            }}
+            className="flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white transition-colors hover:bg-brand-600"
+          >
+            <Plus size={14} />
+            添加网站
+          </button>
+          <button
+            type="button"
             onClick={resetLayout}
             className="flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
@@ -355,7 +477,9 @@ export default function VibeCodingPage() {
                   bgColor={card.bgColor}
                   iconColor={card.iconColor}
                   featured={card.featured}
-                  onClick={() => handleCardClick(card.url, card.title)}
+                  external={card.external}
+                  onDelete={card.custom ? () => handleDeleteCard(card.id) : undefined}
+                  onClick={() => handleCardClick(card)}
                 />
               </div>
             </Draggable>
@@ -366,6 +490,109 @@ export default function VibeCodingPage() {
       {visibleCards.length === 0 ? (
         <div className="mt-16 text-center text-sm text-zinc-400">
           没有找到匹配的资源，试试其他关键词或分类。
+        </div>
+      ) : null}
+
+      {/* 添加自定义网站弹窗 */}
+      {showAddDialog ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setShowAddDialog(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-base font-bold text-zinc-900 dark:text-zinc-100">
+                <Plus size={18} className="text-brand-500" />
+                添加自定义网站
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAddDialog(false)}
+                className="flex size-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                title="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                  网站名称 <span className="text-red-500">*</span>
+                </span>
+                <input
+                  type="text"
+                  value={draft.title}
+                  onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                  placeholder="例如：我的 AI 笔记"
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-700 outline-none transition-colors placeholder:text-zinc-400 focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                  网站地址 <span className="text-red-500">*</span>
+                </span>
+                <input
+                  type="text"
+                  value={draft.url}
+                  onChange={(event) => setDraft({ ...draft, url: event.target.value })}
+                  placeholder="例如：https://example.com"
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-700 outline-none transition-colors placeholder:text-zinc-400 focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">简介（可选）</span>
+                <input
+                  type="text"
+                  value={draft.description}
+                  onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+                  placeholder="一句话说明这个网站是做什么的"
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-700 outline-none transition-colors placeholder:text-zinc-400 focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-300">分类</span>
+                <select
+                  value={draft.category}
+                  onChange={(event) => setDraft({ ...draft, category: event.target.value })}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2 text-xs text-zinc-700 outline-none transition-colors focus:border-brand-400 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                >
+                  {CATEGORIES.filter((item) => item !== "全部").map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
+
+              {formError ? (
+                <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+                  {formError}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddDialog(false)}
+                className="h-9 rounded-lg border border-zinc-200 px-4 text-xs text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleAddWebsite}
+                className="h-9 rounded-lg bg-brand-500 px-4 text-xs font-medium text-white transition-colors hover:bg-brand-600"
+              >
+                保存
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>
