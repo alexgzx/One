@@ -26,9 +26,10 @@ let serverProcess = null;
 let serverPort = 20128;
 let isQuitting = false;
 
-// BrowserView 布局变量（侧边栏宽度动态更新）
+// 侧边栏宽度只保留给旧 Sidebar 组件的 IPC 兼容；顶部导航布局下浏览器视图不再使用它
 let sidebarWidth = 240;
-const TOPBAR_HEIGHT = 96;  // 48px 顶栏 + 48px 返回按钮
+// 顶部导航实际高度（TopNav 为 h-[50px]），内嵌页从这里往下铺满窗口
+const TOPBAR_HEIGHT = 50;
 
 // ===== 面板闲置自动销毁 =====
 const IDLE_TIMEOUT_MS = parseInt(process.env.ELECTRON_IDLE_TIMEOUT || '300000', 10); // 默认 5 分钟
@@ -138,8 +139,6 @@ function createBrowserView(url) {
     closeBrowserView();
   }
 
-  const bounds = mainWindow.getBounds();
-
   browserView = new BrowserView({
     webPreferences: {
       nodeIntegration: false,
@@ -150,12 +149,13 @@ function createBrowserView(url) {
 
   mainWindow.setBrowserView(browserView);
 
-  // 设置 BrowserView 的 bounds（避开侧边栏和顶部栏）
+  // 顶部导航布局没有侧边栏：横向铺满，只让出顶部导航高度
+  const { width, height } = mainWindow.getContentBounds();
   browserView.setBounds({
-    x: sidebarWidth,
+    x: 0,
     y: TOPBAR_HEIGHT,
-    width: bounds.width - sidebarWidth,
-    height: bounds.height - TOPBAR_HEIGHT
+    width,
+    height: height - TOPBAR_HEIGHT
   });
 
   // 加载 URL
@@ -211,12 +211,12 @@ function goBackBrowserView() {
  */
 function updateBrowserViewBounds() {
   if (browserView && mainWindow) {
-    const bounds = mainWindow.getBounds();
+    const { width, height } = mainWindow.getContentBounds();
     browserView.setBounds({
-      x: sidebarWidth,
+      x: 0,
       y: TOPBAR_HEIGHT,
-      width: bounds.width - sidebarWidth,
-      height: bounds.height - TOPBAR_HEIGHT
+      width,
+      height: height - TOPBAR_HEIGHT
     });
   }
 }

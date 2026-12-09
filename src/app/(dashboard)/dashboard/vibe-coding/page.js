@@ -25,8 +25,9 @@ const vibeCards = [
     icon: Newspaper,
     bgColor: "bg-red-50 dark:bg-red-500/15",
     iconColor: "text-red-500 dark:text-red-400",
-    // aihot.news 设置了 X-Frame-Options: SAMEORIGIN，无法用内嵌 iframe 打开
-    external: true,
+    // aihot.news 设置了 X-Frame-Options: SAMEORIGIN：
+    // 桌面版可用 BrowserView 在应用内打开，浏览器版只能新窗口
+    frameBlocked: true,
   },
   {
     id: "ai-agent-learn",
@@ -300,9 +301,10 @@ export default function VibeCodingPage() {
   }, [customCards]);
 
   const handleCardClick = (card) => {
-    // 外部站点（如 aihot.news）禁止 iframe 嵌入，直接用新窗口打开；
-    // Electron 下 window.open 会被主进程拦截并交给系统浏览器。
-    if (card.external) {
+    const isElectron = typeof window !== "undefined" && !!window.electronAPI;
+    // 禁止 iframe 嵌入的站点（如 aihot.news）：桌面版用 BrowserView 在应用内打开，
+    // 浏览器版无法绕过 X-Frame-Options，只能新窗口打开。
+    if (card.frameBlocked && !isElectron) {
       window.open(card.url, "_blank", "noopener,noreferrer");
       return;
     }
@@ -376,7 +378,7 @@ export default function VibeCodingPage() {
     icon: Globe,
     bgColor: "bg-cyan-50 dark:bg-cyan-500/15",
     iconColor: "text-cyan-600 dark:text-cyan-400",
-    external: true,
+    frameBlocked: true,
     custom: true,
   }));
   const allCards = [...vibeCards, ...customCardViews];

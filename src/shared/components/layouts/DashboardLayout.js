@@ -55,6 +55,11 @@ export default function DashboardLayout({ children }) {
     return () => clearInterval(interval);
   }, []);
 
+  // 内嵌查看器和聊天页需要铺满窗口，不套页面内边距和最大宽度
+  const isFullBleed =
+    pathname === "/dashboard/basic-chat" ||
+    pathname.startsWith("/dashboard/vibe-coding/viewer");
+
   return (
     <div className="flex flex-col h-screen w-full overflow-hidden bg-bg">
       {/* TopNav — magpie-style segmented tabs */}
@@ -93,8 +98,8 @@ export default function DashboardLayout({ children }) {
 
       {/* Main content — no more Sidebar */}
       <main className="flex-1 overflow-y-auto">
-        <div className={`${pathname === "/dashboard/basic-chat" ? "h-full" : "p-6 lg:p-8"}`}>
-          <div className={`${pathname === "/dashboard/basic-chat" ? "w-full h-full flex flex-col" : "max-w-7xl mx-auto"}`}>
+        <div className={`${isFullBleed ? "h-full" : "p-6 lg:p-8"}`}>
+          <div className={`${isFullBleed ? "w-full h-full flex flex-col" : "max-w-7xl mx-auto"}`}>
             {children}
           </div>
         </div>
